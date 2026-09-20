@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Light mode — original Samanvay theme, unchanged */
+body{font-family:Inter,system-ui,sans-serif;background:#f8fafc;color:#0f172a}
+
+/* Dark mode */
+.dark{color-scheme:dark;background-color:#0B1120;color:#F8FAFC}
+.dark body{background-color:#0B1120;color:#F8FAFC}
+.dark #root{background-color:#0B1120;color:#F8FAFC;min-height:100vh}
+
+/* Safety net: default element borders adapt to dark surfaces.
+   Explicit border-color utilities (e.g. border-amber-300) still win. */
+@layer base {
+  .dark *, .dark ::before, .dark ::after {
+    border-color: #253047;
+  }
+}
