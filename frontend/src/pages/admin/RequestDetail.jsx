@@ -44,6 +44,15 @@ function formatLogLine(ev) {
       return { time, tag: "PLANNER", msg: "started", status: "start" }
     case "planner_completed":
       return { time, tag: "PLANNER", msg: `completed intent=${ev.intent} ${ev.durationMs ? `${ev.durationMs}ms` : ""}`, status: "ok" }
+    case "rag_started":
+    case "rag_search_started":
+      return { time, tag: "RAG", msg: `searching knowledge for "${ev.query || ""}"`, status: "start" }
+    case "rag_search_completed":
+      return { time, tag: "RAG", msg: `retrieved ${ev.retrievedChunks} chunks from ${ev.provider || "OpenRAG"} (${ev.durationMs}ms)`, status: "ok" }
+    case "rag_completed":
+      return { time, tag: "RAG", msg: `knowledge grounded=${ev.grounded} (${ev.durationMs}ms)`, status: "ok" }
+    case "rag_failed":
+      return { time, tag: "RAG", msg: `knowledge search failed: ${ev.error || "error"}`, status: "fail" }
     case "agent_started":
       return { time, tag: "AGENT", msg: `${ev.agent} started (${ev.action || ""})`, status: "start" }
     case "agent_completed":
@@ -62,6 +71,29 @@ function formatLogLine(ev) {
       return { time, tag: "CONNECTOR", msg: `${ev.connector} completed ${ev.durationMs ? `${ev.durationMs}ms` : ""}`, status: "ok" }
     case "application_created":
       return { time, tag: "APP", msg: `Application created ${ev.applicationId} (${ev.service})`, status: "ok" }
+    case "document_upload_started":
+    case "document_upload_completed":
+      return { time, tag: "DOC_UPLOAD", msg: `file="${ev.fileName || ""}" size=${ev.size || 0}B`, status: "info" }
+    case "document_processing_started":
+    case "document_processing_completed":
+      return { time, tag: "DOC_PARSE", msg: `processing parsed pageCount=${ev.pageCount || 1}`, status: "ok" }
+    case "document_classification_started":
+      return { time, tag: "DOC_CLASS", msg: `identifying document category...`, status: "start" }
+    case "document_classification_completed":
+      return { time, tag: "DOC_CLASS", msg: `type=${ev.documentType} (confidence: ${Math.round((ev.confidence || 0) * 100)}%)`, status: "ok" }
+    case "document_extraction_started":
+      return { time, tag: "DOC_EXTRACT", msg: `extracting fields for ${ev.documentType}...`, status: "start" }
+    case "document_extraction_completed":
+      return { time, tag: "DOC_EXTRACT", msg: `extracted ${ev.extractedCount || 0} fields`, status: "ok" }
+    case "document_validation_started":
+    case "document_validation_completed":
+      return { time, tag: "DOC_VALIDATE", msg: `schema checks=${ev.checksCount || 0}, errors=${ev.errorsCount || 0}`, status: ev.errorsCount ? "fail" : "ok" }
+    case "document_verification_started":
+      return { time, tag: "DOC_VERIFY", msg: `verification id=${ev.verificationId || ""}`, status: "start" }
+    case "document_verification_completed":
+      return { time, tag: "DOC_VERIFY", msg: `status=${ev.status} confidence=${Math.round((ev.confidence || 0) * 100)}% (SIMULATED)`, status: "ok" }
+    case "document_verification_failed":
+      return { time, tag: "DOC_VERIFY", msg: `failed: ${ev.error || (ev.errors && ev.errors[0]) || "Invalid document"}`, status: "fail" }
     case "orchestration_completed":
       return { time, tag: "ORCHESTRATOR", msg: `completed total ${ev.durationMs ? `${ev.durationMs}ms` : ""}`, status: "ok" }
     case "orchestration_failed":
@@ -301,6 +333,19 @@ export default function RequestDetail() {
         "connector_started",
         "connector_completed",
         "application_created",
+        "document_upload_started",
+        "document_upload_completed",
+        "document_processing_started",
+        "document_processing_completed",
+        "document_classification_started",
+        "document_classification_completed",
+        "document_extraction_started",
+        "document_extraction_completed",
+        "document_validation_started",
+        "document_validation_completed",
+        "document_verification_started",
+        "document_verification_completed",
+        "document_verification_failed",
         "orchestration_completed",
         "orchestration_failed",
       ]
@@ -743,6 +788,46 @@ export default function RequestDetail() {
               </div>
             )}
           </div>
+
+          {/* RAG Knowledge Retrieval Trace */}
+          {data?.knowledge && (
+            <div className="bg-white dark:bg-night-surface border dark:border-night-border rounded-2xl p-4 shadow-sm">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  RAG Knowledge Retrieval
+                </span>
+                <span className={`text-[10px] font-mono px-2 py-0.5 rounded ${data.knowledge.grounded ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300" : "bg-amber-100 text-amber-700"}`}>
+                  {data.knowledge.grounded ? "✓ 100% Grounded" : "Uncertain"}
+                </span>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex justify-between py-1 border-b dark:border-night-border text-slate-600 dark:text-slate-300">
+                  <span>Provider:</span>
+                  <span className="font-mono font-semibold">{data.knowledge.provider || "OpenRAG"}</span>
+                </div>
+                <div className="flex justify-between py-1 border-b dark:border-night-border text-slate-600 dark:text-slate-300">
+                  <span>Retrieved Chunks:</span>
+                  <span className="font-mono font-semibold">{data.knowledge.retrievedChunks || 0}</span>
+                </div>
+                <div className="flex justify-between py-1 border-b dark:border-night-border text-slate-600 dark:text-slate-300">
+                  <span>Retrieval Latency:</span>
+                  <span className="font-mono font-semibold">{data.knowledge.retrievalLatencyMs || 0} ms</span>
+                </div>
+                {data.knowledge.sources && data.knowledge.sources.length > 0 && (
+                  <div className="pt-2">
+                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Citations:</div>
+                    <div className="space-y-1">
+                      {data.knowledge.sources.map((s, idx) => (
+                        <div key={idx} className="text-[11px] font-mono bg-slate-50 dark:bg-night-elevated p-1.5 rounded border dark:border-night-border text-slate-700 dark:text-slate-300">
+                          • {s.title} ({s.document})
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Outcome Summary */}
           {currentStatus === "COMPLETED" && (

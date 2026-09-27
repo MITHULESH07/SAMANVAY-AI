@@ -234,6 +234,28 @@ export const tools = {
       });
     },
   },
+  search_knowledge: {
+    name: "search_knowledge",
+    description: "Search grounded government regulations, document checklists, and schemes via OpenRAG",
+    inputSchema: { query: "string" },
+    connector: "OpenRAGConnector",
+    async execute(input = {}) {
+      return runTool({
+        name: "search_knowledge",
+        connector: "OpenRAGConnector",
+        input,
+        validate: (i) => requireFields(i, ["query"]),
+        call: async (i) => {
+          const { searchKnowledge } = await import("../rag/ragService.js");
+          const r = await searchKnowledge(i.query, i.options || {});
+          return {
+            success: true,
+            data: r,
+          };
+        },
+      });
+    },
+  },
 };
 
 export async function executeTool(name, input) {

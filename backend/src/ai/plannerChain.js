@@ -8,7 +8,7 @@ export function createPlannerChain() {
   if (!llm) return null;
 
   const prompt = ChatPromptTemplate.fromMessages([
-    ["system", SYSTEM_PROMPT],
+    ["system", SYSTEM_PROMPT.replace(/\{/g, "{{").replace(/\}/g, "}}")],
     ["human", USER_PROMPT_TEMPLATE],
   ]);
 
@@ -19,11 +19,36 @@ export function createPlannerChain() {
 }
 
 export async function runPlannerChain(query) {
-  const chain = createPlannerChain();
-  if (!chain) {
+  const llm = createLlmClient();
+  if (!llm) {
     throw new Error("LLM client not configured (missing API credentials)");
   }
 
-  const rawOutput = await chain.invoke({ query });
-  return rawOutput;
+  const prompt = ChatPromptTemplate.fromMessages([
+    ["system", SYSTEM_PROMPT.replace(/\{/g, "{{").replace(/\}/g, "}}")],
+    ["human", USER_PROMPT_TEMPLATE],
+  ]);
+
+  try {
+    const structuredLlm = llm.withStructuredOutput(PlanSchema, { name: "structured_plan" });
+    const chain = prompt.pipe(structuredLlm);
+    const rawOutput = await chain.invoke({ query });
+    if (rawOutput && typeof rawOutput === "object" && Object.keys(rawOutput).length > 0) {
+      return rawOutput;
+    }
+  } catch (err) {
+    // If provider / model does not support tool calling / structured output binding,
+    // fallback to direct prompt execution and extract JSON from completion text.
+    const chain = prompt.pipe(llm);
+    const response = await chain.invoke({ query });
+    const content = typeof response === "string" ? response : response?.content;
+    if (content) {
+      const match = content.match(/\{[\s\S]*\}/);
+      if (match) {
+        return JSON.parse(match[0]);
+      }
+      return JSON.parse(content);
+    }
+    throw err;
+  }
 }

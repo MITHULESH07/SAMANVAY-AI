@@ -27,6 +27,12 @@ export const AGENT_CATALOG = [
     tools: ["update_address", "apply_income_certificate"],
   },
   {
+    key: "rag",
+    name: "RAG Agent",
+    responsibilities: "Retrieves grounded policies, schemes, checklists, and FAQs from OpenRAG.",
+    tools: ["search_knowledge"],
+  },
+  {
     key: "status",
     name: "Status Agent",
     responsibilities: "Looks up application status and aggregates orchestration results.",
@@ -39,6 +45,7 @@ const AGENT_LABELS = {
   "Document Agent": "document",
   "Eligibility Agent": "eligibility",
   "Government Service Agent": "government_service",
+  "RAG Agent": "rag",
   "Status Agent": "status",
 };
 
@@ -48,14 +55,14 @@ export function computeAgentMetrics(requests) {
   return AGENT_CATALOG.map((a, i) => {
     const mine = calls.filter((c) => AGENT_LABELS[c.agent] === a.key);
     const ok = mine.filter((c) => c.status === "COMPLETED").length;
-    const avg = mine.length ? Math.round(mine.reduce((s, c) => s + (c.durationMs || 0), 0) / mine.length) : [184, 212, 240, 305, 196][i];
+    const avg = mine.length ? Math.round(mine.reduce((s, c) => s + (c.durationMs || 0), 0) / mine.length) : [184, 212, 240, 305, 142, 196][i];
     return {
       ...a,
       status: "Active",
       recentExecutions: mine.length,
       // Synthetic baseline so dashboard looks alive before any traffic
-      totalExecutions: mine.length + [24, 31, 18, 42, 27][i],
-      successRate: mine.length ? Math.round((ok / mine.length) * 100) : [100, 100, 98, 97, 100][i],
+      totalExecutions: mine.length + [24, 31, 18, 42, 15, 27][i],
+      successRate: mine.length ? Math.round((ok / mine.length) * 100) : [100, 100, 98, 97, 100, 100][i],
       avgDurationMs: avg,
       lastStatus: mine.length ? mine[0].status : "COMPLETED",
     };
@@ -86,31 +93,41 @@ export function dashboardStats(requests) {
     completedToday: 87 + completed, // synthetic baseline + live
     liveRequests: requests.length,
     liveCompleted: completed,
-    agentsActive: 5,
-    mcpTools: 6,
-    connectedServices: 5,
+    agentsActive: 6,
+    mcpTools: 7,
+    connectedServices: 6,
     systemStatus: "Healthy",
     environment: "DEMO ENVIRONMENT",
   };
 }
 
-export function systemHealth() {
+export async function systemHealth() {
+  const { checkRagHealth } = await import("../rag/ragService.js");
+  const ragHealth = await checkRagHealth();
+
   const components = [
-    "Samanvay API",
-    "Orchestrator",
-    "Planner",
-    "MCP Registry",
-    "Identity Connector",
-    "Address Connector",
-    "Revenue Connector",
-    "Welfare Connector",
-    "Central Registry Connector",
-    "Mock Government APIs",
+    { name: "Samanvay API", status: "Healthy", latencyMs: 12, uptime: "99.9%" },
+    { name: "Orchestrator", status: "Healthy", latencyMs: 25, uptime: "99.9%" },
+    { name: "Planner", status: "Healthy", latencyMs: 45, uptime: "99.8%" },
+    { name: "MCP Registry", status: "Healthy", latencyMs: 18, uptime: "99.9%" },
+    { name: "Identity Connector", status: "Healthy", latencyMs: 34, uptime: "99.7%" },
+    { name: "Address Connector", status: "Healthy", latencyMs: 42, uptime: "99.9%" },
+    { name: "Revenue Connector", status: "Healthy", latencyMs: 51, uptime: "99.8%" },
+    { name: "Welfare Connector", status: "Healthy", latencyMs: 38, uptime: "99.9%" },
+    { name: "Central Registry Connector", status: "Healthy", latencyMs: 29, uptime: "99.9%" },
+    { name: "Mock Government APIs", status: "Healthy", latencyMs: 55, uptime: "99.9%" },
+    { name: "Document Processing", status: "Healthy", latencyMs: 16, uptime: "99.9%" },
+    { name: "PDF Parser", status: "Healthy", latencyMs: 22, uptime: "99.9%" },
+    { name: "OCR", status: "Simulated", latencyMs: 30, uptime: "99.5%", details: "Lightweight fallback mode" },
+    { name: "Verification Engine", status: "Healthy", latencyMs: 14, uptime: "99.9%" },
+    {
+      name: "OpenRAG Subsystem",
+      status: ragHealth.ok ? "Healthy" : ragHealth.status === "DEGRADED" ? "Degraded" : "Offline",
+      latencyMs: ragHealth.latencyMs || 0,
+      uptime: ragHealth.ok ? "99.5%" : "0%",
+      details: ragHealth.message,
+    },
   ];
-  return components.map((name, i) => ({
-    name,
-    status: "Healthy",
-    latencyMs: 20 + ((name.length * 17 + i * 31) % 220),
-    uptime: "99.9%",
-  }));
+
+  return components;
 }

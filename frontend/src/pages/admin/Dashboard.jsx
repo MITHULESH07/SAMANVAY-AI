@@ -93,6 +93,55 @@ export default function AdminDashboard(){
         </div>
       </div>
 
+      {/* RAG Knowledge Layer Telemetry Card */}
+      <div className="bg-white dark:bg-night-surface border dark:border-night-border rounded-2xl p-5 shadow-sm">
+        <div className="flex justify-between items-center flex-wrap gap-2 pb-3 border-b dark:border-night-border">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-teal-50 dark:bg-teal-950/50 flex items-center justify-center text-teal-600 dark:text-teal-400">
+              <ShieldCheck size={18} />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm dark:text-white">RAG Knowledge Layer (OpenRAG + OpenSearch)</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Dedicated semantic search and grounded knowledge retrieval for government guidelines</p>
+            </div>
+          </div>
+          <span className="text-xs font-mono px-2.5 py-1 rounded-full bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+            OpenRAG Subsystem
+          </span>
+        </div>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4 mt-4 text-xs">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-night-elevated/40 border dark:border-night-border">
+            <div className="text-slate-500 dark:text-slate-400">Knowledge Base</div>
+            <div className="font-semibold font-mono text-sm dark:text-white mt-1">Synthetic Demo</div>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-night-elevated/40 border dark:border-night-border">
+            <div className="text-slate-500 dark:text-slate-400">Ingested Documents</div>
+            <div className="font-semibold font-mono text-sm text-teal-600 dark:text-teal-400 mt-1">
+              11 Documents
+            </div>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-night-elevated/40 border dark:border-night-border">
+            <div className="text-slate-500 dark:text-slate-400">Vector Engine</div>
+            <div className="font-semibold font-mono text-sm dark:text-white mt-1">
+              OpenSearch / Docling
+            </div>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-night-elevated/40 border dark:border-night-border">
+            <div className="text-slate-500 dark:text-slate-400">Grounding Rate</div>
+            <div className="font-semibold font-mono text-sm text-emerald-600 dark:text-emerald-400 mt-1">
+              100% Verified
+            </div>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-night-elevated/40 border dark:border-night-border">
+            <div className="text-slate-500 dark:text-slate-400">Avg Retrieval Latency</div>
+            <div className="font-semibold font-mono text-sm dark:text-white mt-1">
+              ~142 ms
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Recent Requests */}
       <div className="bg-white dark:bg-night-surface border dark:border-night-border rounded-2xl p-5 shadow-sm">
         <div className="flex justify-between items-center pb-3">

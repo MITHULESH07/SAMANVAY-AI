@@ -12,15 +12,22 @@ export function getLlmConfig() {
   } else if (provider === "groq") {
     defaultBaseUrl = "https://api.groq.com/openai/v1";
     defaultModel = "llama-3.3-70b-versatile";
+  } else if (provider === "ollama") {
+    defaultBaseUrl = "http://127.0.0.1:11434/v1";
+    defaultModel = "gemma4:latest";
   }
 
   const model = process.env.LLM_MODEL || defaultModel;
-  const apiKey =
+  let apiKey =
     process.env.LLM_API_KEY ||
     process.env.OPENROUTER_API_KEY ||
     process.env.OPENAI_API_KEY ||
     process.env.GROQ_API_KEY ||
     "";
+  
+  if (provider === "ollama" && !apiKey) {
+    apiKey = "ollama"; // Ollama OpenAI-compatible endpoint accepts any placeholder key
+  }
   const baseUrl = process.env.LLM_BASE_URL || defaultBaseUrl;
   const temperature = parseFloat(process.env.LLM_TEMPERATURE || "0");
 

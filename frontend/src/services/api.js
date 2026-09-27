@@ -11,8 +11,9 @@ export function getEventsUrl(requestId) {
   return `${BASE}/orchestrate/${encodeURIComponent(requestId)}/events`;
 }
 
-export async function orchestrate(query){
-  const r=await fetch(`${BASE}/orchestrate`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query})});
+export async function orchestrate(query, citizen = null){
+  const body = citizen ? { query, citizen } : { query };
+  const r=await fetch(`${BASE}/orchestrate`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   return handle(r);
 }
 
@@ -25,6 +26,17 @@ export async function getServices(){ return handle(await fetch(`${BASE}/services
 export async function getTools(){ return handle(await fetch(`${BASE}/tools`)); }
 export async function getSchemes(){ return handle(await fetch(`${BASE}/schemes`)); }
 export async function checkApplicationStatus(id){ return handle(await fetch(`${BASE}/gov/application/${encodeURIComponent(id)}`)); }
+export async function getApplicationDetail(id){ return handle(await fetch(`${BASE}/applications/${encodeURIComponent(id)}`)); }
+
+// ---- Human-in-the-loop approval (SIH demo) ----
+export async function getOrchestrationRequest(requestId){
+  const r = await fetch(`${BASE}/orchestrate/${encodeURIComponent(requestId)}`);
+  return handle(r);
+}
+export async function approveApplication(requestId){
+  const r = await fetch(`${BASE}/orchestrate/${encodeURIComponent(requestId)}/approve`, { method: "POST", headers: { "Content-Type": "application/json" } });
+  return handle(r);
+}
 
 // ---- Admin observability (same backend, read-only) ----
 export async function getAdminRequests(){ return handle(await fetch(`${BASE}/admin/requests`)); }
@@ -34,4 +46,17 @@ export async function getAdminTools(){ return handle(await fetch(`${BASE}/admin/
 export async function getAdminDashboard(){ return handle(await fetch(`${BASE}/admin/dashboard`)); }
 export async function getAdminHealth(){ return handle(await fetch(`${BASE}/admin/health`)); }
 export async function getAdminPlanner(){ return handle(await fetch(`${BASE}/admin/planner`)); }
+export async function getAdminRag(){ return handle(await fetch(`${BASE}/admin/rag`)); }
+export async function verifyDocument(formData) {
+  const r = await fetch(`${BASE}/documents/verify`, {
+    method: "POST",
+    body: formData, // multipart/form-data boundary automatically set by browser
+  });
+  return handle(r);
+}
+
+export async function getDocumentTemplates() {
+  return handle(await fetch(`${BASE}/documents/templates`));
+}
+
 

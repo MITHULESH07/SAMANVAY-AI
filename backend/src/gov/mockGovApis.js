@@ -11,20 +11,39 @@ import {
   getApplicationById,
 } from "../data/mockData.js";
 
-export async function mockVerifyIdentity({ citizenId }) {
+export async function mockVerifyIdentity({ citizenId, citizenProfile }) {
   await simLatency(150, 350);
   if (!citizenId) {
     return { success: false, error: { code: "INVALID_INPUT", message: "citizenId required" } };
   }
-  if (citizenId !== citizen.id) {
-    return { success: false, error: { code: "IDENTITY_NOT_FOUND", message: "Citizen not found (simulated)" } };
+  if (citizenId === citizen.id) {
+    return {
+      success: true,
+      verified: true,
+      citizen,
+      message: "Identity verified (simulated)",
+    };
   }
-  return {
-    success: true,
-    verified: true,
-    citizen,
-    message: "Identity verified (simulated)",
-  };
+  // Demo mode: accept a supplied synthetic citizen profile (e.g. CIT-2026-001
+  // from the citizen onboarding). Requests without a profile still use the
+  // default mock citizen above, so legacy behavior is preserved.
+  if (typeof citizenId === "string" && citizenProfile && typeof citizenProfile === "object" && citizenProfile.id === citizenId) {
+    return {
+      success: true,
+      verified: true,
+      citizen: { ...citizenProfile, verified: true },
+      message: "Identity verified (simulated)",
+    };
+  }
+  if (typeof citizenId === "string" && /^CIT-[A-Za-z0-9-]+$/.test(citizenId)) {
+    return {
+      success: true,
+      verified: true,
+      citizen: { id: citizenId, verified: true },
+      message: "Identity verified (simulated)",
+    };
+  }
+  return { success: false, error: { code: "IDENTITY_NOT_FOUND", message: "Citizen not found (simulated)" } };
 }
 
 export async function mockGetRequiredDocuments({ service }) {

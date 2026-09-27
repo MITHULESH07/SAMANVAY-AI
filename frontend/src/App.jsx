@@ -1,9 +1,12 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom"
+import { BrowserRouter, Routes, Route, Navigate, useParams } from "react-router-dom"
 import { AppProvider } from "./context/AppContext"
-import Navbar from "./components/Navbar"
+import CitizenLayout from "./components/CitizenLayout"
+import AdminLayout from "./components/AdminLayout"
+import Landing from "./pages/Landing"
 import Home from "./pages/Home"
 import Workspace from "./pages/Workspace"
 import Applications from "./pages/Applications"
+import MyProfile from "./pages/MyProfile"
 import AdminDashboard from "./pages/admin/Dashboard"
 import AdminRequests from "./pages/admin/Requests"
 import RequestDetail from "./pages/admin/RequestDetail"
@@ -13,33 +16,49 @@ import AdminServices from "./pages/admin/Services"
 import AdminHealth from "./pages/admin/Health"
 import AdminArchitecture from "./pages/admin/Architecture"
 
+function LegacyApplicationRedirect(){
+  const { id } = useParams();
+  return <Navigate to={`/citizen/applications/${encodeURIComponent(id ?? "")}`} replace/>;
+}
+
 export default function App(){
   return (
     <BrowserRouter>
       <AppProvider>
-        <div className="min-h-screen bg-[#f8fafc] dark:bg-night-bg text-slate-900 dark:text-slate-100">
-          <Navbar/>
-          <Routes>
-            {/* Citizen */}
-            <Route path="/" element={<Home/>}/>
-            <Route path="/workspace" element={<Workspace/>}/>
-            <Route path="/applications" element={<Applications/>}/>
-            <Route path="/applications/:id" element={<Applications/>}/>
-            {/* Admin */}
-            <Route path="/admin" element={<AdminDashboard/>}/>
-            <Route path="/admin/requests" element={<AdminRequests/>}/>
-            <Route path="/admin/requests/:id" element={<RequestDetail/>}/>
-            <Route path="/admin/agents" element={<AdminAgents/>}/>
-            <Route path="/admin/tools" element={<AdminTools/>}/>
-            <Route path="/admin/services" element={<AdminServices/>}/>
-            <Route path="/admin/health" element={<AdminHealth/>}/>
-            <Route path="/admin/architecture" element={<AdminArchitecture/>}/>
-            {/* Legacy redirects */}
-            <Route path="/services" element={<Navigate to="/admin/services" replace/>}/>
-            <Route path="/architecture" element={<Navigate to="/admin/architecture" replace/>}/>
-          </Routes>
-          <footer className="text-center text-xs text-slate-400 dark:text-slate-500 py-6">Samanvay AI • Demo Environment — Government services are simulated • Synthetic data only</footer>
-        </div>
+        <Routes>
+          {/* Root landing page —-only place linking to both portals */}
+          <Route path="/" element={<CitizenLayout />}>
+            <Route index element={<Landing/>}/>
+          </Route>
+
+          {/* Citizen portal */}
+          <Route path="/citizen" element={<CitizenLayout />}>
+            <Route index element={<Home/>}/>
+            <Route path="profile" element={<MyProfile/>}/>
+            <Route path="workspace" element={<Workspace/>}/>
+            <Route path="applications" element={<Applications/>}/>
+            <Route path="applications/:id" element={<Applications/>}/>
+          </Route>
+
+          {/* Admin console */}
+          <Route path="/admin" element={<AdminLayout />}>
+            <Route index element={<AdminDashboard/>}/>
+            <Route path="requests" element={<AdminRequests/>}/>
+            <Route path="requests/:id" element={<RequestDetail/>}/>
+            <Route path="agents" element={<AdminAgents/>}/>
+            <Route path="tools" element={<AdminTools/>}/>
+            <Route path="services" element={<AdminServices/>}/>
+            <Route path="health" element={<AdminHealth/>}/>
+            <Route path="architecture" element={<AdminArchitecture/>}/>
+          </Route>
+
+          {/* Legacy redirects — preserve old URLs */}
+          <Route path="/workspace" element={<Navigate to="/citizen/workspace" replace/>}/>
+          <Route path="/applications" element={<Navigate to="/citizen/applications" replace/>}/>
+          <Route path="/applications/:id" element={<LegacyApplicationRedirect/>}/>
+          <Route path="/services" element={<Navigate to="/admin/services" replace/>}/>
+          <Route path="/architecture" element={<Navigate to="/admin/architecture" replace/>}/>
+        </Routes>
       </AppProvider>
     </BrowserRouter>
   )
