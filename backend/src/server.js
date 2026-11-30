@@ -1,4 +1,7 @@
 import "dotenv/config";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import cors from "cors";
 import { startOrchestration, orchestrate } from "./agents/orchestrator.js";
@@ -293,6 +296,16 @@ function getRequestsFull(){
   // full records for metrics: re-read via byId list
   const summaries = getRequests();
   return summaries.map((s)=> getRequestById(s.requestId)).filter(Boolean);
+}
+
+const __serverDir = path.dirname(fileURLToPath(import.meta.url));
+const frontendDistDir = path.resolve(__serverDir, "../../frontend/dist");
+if (fs.existsSync(frontendDistDir)) {
+  app.use(express.static(frontendDistDir));
+  app.get("*", (req, res, next) => {
+    if (req.path.startsWith("/api")) return next();
+    res.sendFile(path.join(frontendDistDir, "index.html"));
+  });
 }
 
 const PORT = process.env.PORT || 3001;
