@@ -59,4 +59,32 @@ export async function getDocumentTemplates() {
   return handle(await fetch(`${BASE}/documents/templates`));
 }
 
+// ---- Local Open-Source Voice (Whisper STT + Offline TTS) ----
+export async function transcribeVoice(audioBlob, filename = "recording.webm") {
+  const formData = new FormData();
+  formData.append("audio", audioBlob, filename);
+  const r = await fetch(`${BASE}/voice/transcribe`, {
+    method: "POST",
+    body: formData,
+  });
+  return handle(r);
+}
+
+export async function synthesizeSpeech(text, rate = 175) {
+  const r = await fetch(`${BASE}/voice/speak`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, rate }),
+  });
+  if (!r.ok) {
+    let msg = `Speech synthesis failed (HTTP ${r.status})`;
+    try {
+      const data = await r.json();
+      msg = data?.error?.message || data?.error || msg;
+    } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+  return r.blob();
+}
+
 

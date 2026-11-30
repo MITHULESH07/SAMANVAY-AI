@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { orchestrate, getEventsUrl, approveApplication } from "../services/api"
-import { CheckCircle, Loader2, Clock, FileText, ArrowRight, AlertCircle, BookOpen, ExternalLink, ShieldCheck, UserCheck, ClipboardCheck, Pencil } from "lucide-react"
+import { orchestrate, getEventsUrl, approveApplication, synthesizeSpeech } from "../services/api"
+import { CheckCircle, Loader2, Clock, FileText, ArrowRight, AlertCircle, BookOpen, ExternalLink, ShieldCheck, UserCheck, ClipboardCheck, Pencil, Volume2, VolumeX, Square } from "lucide-react"
 import DocumentUploadSection from "../components/DocumentUploadSection"
 import { getCitizenProfile, toCitizenPayload, saveCitizenProfile, formatDobForDisplay } from "../utils/citizenProfile"
 
@@ -43,8 +43,70 @@ export default function Workspace(){
   const [approving, setApproving] = useState(false);
   const [approvalResult, setApprovalResult] = useState(null);
   const [approvalError, setApprovalError] = useState(null);
+  const [autoSpeak, setAutoSpeak] = useState(true);
+  const [speaking, setSpeaking] = useState(false);
   const eventSourceRef = useRef(null);
+  const audioRef = useRef(null);
+  const audioUrlRef = useRef(null);
+  const autoSpeakRef = useRef(true);
   const nav = useNavigate();
+
+  useEffect(() => {
+    autoSpeakRef.current = autoSpeak;
+  }, [autoSpeak]);
+
+  const stopSpeaking = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    setSpeaking(false);
+  };
+
+  const buildSpokenSummary = ({ finalData, reviewData, approvedData, errText }) => {
+    if (errText) return `Something went wrong. ${errText}`;
+    if (approvedData) {
+      return `Your application for ${approvedData.service || "the requested service"} has been submitted successfully.`;
+    }
+    if (reviewData) {
+      const elig = reviewData.eligibility?.eligible ? " You are eligible for this service." : "";
+      return `Your ${reviewData.service || "application"} is ready for review. Identity is verified.${elig} Please review your details and click approve to submit.`;
+    }
+    if (!finalData) return "";
+    if (typeof finalData.summary === "string" && finalData.summary.trim()) {
+      return finalData.summary.trim();
+    }
+    const parts = ["Your request has been processed."];
+    const appCount = finalData.applications?.length || 0;
+    const schemeCount = finalData.eligibleSchemes?.length || 0;
+    if (appCount > 0) parts.push(`${appCount} service ${appCount === 1 ? "application was" : "applications were"} handled.`);
+    if (schemeCount > 0) parts.push(`You are eligible for ${schemeCount} government ${schemeCount === 1 ? "scheme" : "schemes"}.`);
+    return parts.join(" ");
+  };
+
+  const speakText = async (text) => {
+    const clean = (text || "").trim();
+    if (!clean) return;
+    stopSpeaking();
+    setSpeaking(true);
+    try {
+      const wavBlob = await synthesizeSpeech(clean);
+      const url = URL.createObjectURL(wavBlob);
+      audioUrlRef.current = url;
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      audio.onended = () => stopSpeaking();
+      audio.onerror = () => stopSpeaking();
+      await audio.play();
+    } catch (err) {
+      console.warn("Voice playback failed:", err);
+      stopSpeaking();
+    }
+  };
 
   const setStep = (key, status) => {
     setStepStates((prev) => ({ ...prev, [key]: status }));
@@ -161,14 +223,21 @@ export default function Workspace(){
           // Human-in-the-loop: initial orchestration stops here. Show the
           // Review screen — nothing has been submitted yet (no application ID).
           if (finalData?.status === "READY_FOR_REVIEW" && finalData?.pendingApplication) {
-            setReview({ ...finalData.pendingApplication, requestId: finalData.requestId || requestId });
+            const rev = { ...finalData.pendingApplication, requestId: finalData.requestId || requestId };
+            setReview(rev);
             setData(finalData);
             setLoading(false);
+            if (autoSpeakRef.current) {
+              speakText(buildSpokenSummary({ finalData, reviewData: rev }));
+            }
             es.close();
             return;
           }
           setData(finalData);
           setLoading(false);
+          if (autoSpeakRef.current) {
+            speakText(buildSpokenSummary({ finalData }));
+          }
           // §6: only sync the stored profile AFTER the simulated service
           // succeeds, using the completed request's city — never overwrite
           // the profile up-front from the raw query text.
@@ -251,6 +320,7 @@ export default function Workspace(){
       if (eventSourceRef.current) {
         eventSourceRef.current.close();
       }
+      stopSpeaking();
     };
   }, []);
 
@@ -263,7 +333,12 @@ export default function Workspace(){
     setApprovalError(null);
     try {
       const res = await approveApplication(rid);
-      if (res?.application) setApprovalResult(res.application);
+      if (res?.application) {
+        setApprovalResult(res.application);
+        if (autoSpeakRef.current) {
+          speakText(buildSpokenSummary({ approvedData: res.application }));
+        }
+      }
       else throw new Error("No application returned from server");
     } catch (e) {
       setApprovalError(e.message || "Approval failed. Please try again.");
@@ -281,7 +356,48 @@ export default function Workspace(){
 
   return (
     <div className="max-w-4xl mx-auto px-6 py-8">
-      <h2 className="text-2xl font-bold text-[#0f2140] dark:text-white">Your Request</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-2xl font-bold text-[#0f2140] dark:text-white">Your Request</h2>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !autoSpeak;
+              setAutoSpeak(next);
+              if (!next) stopSpeaking();
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
+              autoSpeak
+                ? "bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                : "bg-slate-100 dark:bg-night-elevated text-slate-600 dark:text-slate-300 border-slate-200 dark:border-night-border"
+            }`}
+            title="Toggle automatic voice read-aloud"
+          >
+            {autoSpeak ? <Volume2 size={13} /> : <VolumeX size={13} />}
+            {autoSpeak ? "Auto-read On" : "Auto-read Off"}
+          </button>
+          {(data || review || approvalResult || error) && (
+            <button
+              type="button"
+              onClick={() => {
+                if (speaking) {
+                  stopSpeaking();
+                } else {
+                  speakText(buildSpokenSummary({ finalData: data, reviewData: review, approvedData: approvalResult, errText: error }));
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition ${
+                speaking
+                  ? "bg-red-600 text-white hover:bg-red-700"
+                  : "bg-[#0f2140] dark:bg-night-primary text-white hover:bg-[#1a3a5c]"
+              }`}
+            >
+              {speaking ? <Square size={11} /> : <Volume2 size={13} />}
+              {speaking ? "Stop Voice" : "Read Aloud"}
+            </button>
+          )}
+        </div>
+      </div>
       <div className="mt-3 bg-white dark:bg-night-surface border dark:border-night-border rounded-2xl p-5 shadow-sm">
         <p className="text-sm bg-blue-50 dark:bg-night-elevated border border-blue-100 dark:border-night-border rounded-xl p-3 dark:text-slate-100">{query}</p>
 

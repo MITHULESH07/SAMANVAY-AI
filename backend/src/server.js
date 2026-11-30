@@ -16,6 +16,7 @@ import { getLlmMetadata } from "./ai/llm.js";
 import multer from "multer";
 import { documentAgent } from "./agents/documentAgent.js";
 import { SYNTHETIC_TEMPLATES } from "./documents/syntheticFixtures.js";
+import { checkVoiceHealth, transcribeAudio, synthesizeSpeech } from "./voice/voiceService.js";
 
 const app = express();
 app.use(cors());
@@ -127,7 +128,6 @@ app.post("/api/agents/plan", async (req, res) => {
   }
 });
 
-
 app.post("/api/gov/identity/verify", async (req,res)=>{
   const r = await tools.verify_identity.execute(req.body || {});
   res.json(r);
@@ -210,6 +210,43 @@ app.post("/api/rag/search", async (req, res) => {
     res.json({ success: true, ...result });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---- Local Open-Source Voice (Whisper STT + Offline TTS) ----
+app.get("/api/voice/health", async (req, res) => {
+  const status = await checkVoiceHealth();
+  res.json(status);
+});
+
+app.post("/api/voice/transcribe", upload.single("audio"), async (req, res) => {
+  try {
+    if (!req.file || !req.file.buffer?.length) {
+      return res.status(400).json({ success: false, error: "Audio file is required" });
+    }
+    const result = await transcribeAudio(
+      req.file.buffer,
+      req.file.originalname || "recording.webm",
+      req.file.mimetype || "audio/webm"
+    );
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err?.message || "Voice transcription failed" });
+  }
+});
+
+app.post("/api/voice/speak", async (req, res) => {
+  try {
+    const { text, rate } = req.body || {};
+    if (!text || typeof text !== "string" || !text.trim()) {
+      return res.status(400).json({ success: false, error: "text (string) required" });
+    }
+    const wavBuffer = await synthesizeSpeech(text.trim(), typeof rate === "number" ? rate : 175);
+    res.setHeader("Content-Type", "audio/wav");
+    res.setHeader("Cache-Control", "no-store");
+    res.send(wavBuffer);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err?.message || "Voice synthesis failed" });
   }
 });
 
