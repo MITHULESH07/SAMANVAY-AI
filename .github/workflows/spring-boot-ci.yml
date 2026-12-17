@@ -1,0 +1,31 @@
+name: Spring Boot Microservices CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+          cache: "maven"
+
+      - name: Build and test Spring Boot microservices
+        working-directory: backend-spring
+        run: mvn -B test
+
+      - name: Package microservice JARs
+        working-directory: backend-spring
+        run: mvn -B package -DskipTests
