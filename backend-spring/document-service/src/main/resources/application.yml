@@ -1,0 +1,13 @@
+server:
+  port: ${DOCUMENT_SERVICE_PORT:8083}
+
+spring:
+  application:
+    name: document-service
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+
+samanvay:
+  orchestrator-url: ${ORCHESTRATOR_SERVICE_URL:http://127.0.0.1:8081}

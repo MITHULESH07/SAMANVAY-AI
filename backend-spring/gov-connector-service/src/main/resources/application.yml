@@ -1,0 +1,6 @@
+server:
+  port: ${GOV_CONNECTOR_PORT:8082}
+
+spring:
+  application:
+    name: gov-connector-service

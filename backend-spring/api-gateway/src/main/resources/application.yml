@@ -1,0 +1,42 @@
+server:
+  port: ${PORT:3001}
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOriginPatterns: "*"
+            allowedMethods: "*"
+            allowedHeaders: "*"
+      routes:
+        - id: orchestrator-service
+          uri: ${ORCHESTRATOR_SERVICE_URL:http://127.0.0.1:8081}
+          predicates:
+            - Path=/api/orchestrate/**,/api/agents/**
+        - id: gov-connector-service
+          uri: ${GOV_CONNECTOR_URL:http://127.0.0.1:8082}
+          predicates:
+            - Path=/api/gov/**,/api/applications/**,/api/services,/api/tools,/api/schemes,/api/citizen
+        - id: document-service
+          uri: ${DOCUMENT_SERVICE_URL:http://127.0.0.1:8083}
+          predicates:
+            - Path=/api/documents/**
+        - id: rag-service
+          uri: ${RAG_SERVICE_URL:http://127.0.0.1:8084}
+          predicates:
+            - Path=/api/rag/**
+        - id: voice-service
+          uri: ${VOICE_SERVICE_URL:http://127.0.0.1:8085}
+          predicates:
+            - Path=/api/voice/**
+        - id: admin-service
+          uri: ${ADMIN_SERVICE_URL:http://127.0.0.1:8086}
+          predicates:
+            - Path=/api/admin/**
+
+samanvay:
+  frontend-dist: ${FRONTEND_DIST:../frontend/dist}

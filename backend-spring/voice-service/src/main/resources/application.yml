@@ -1,0 +1,14 @@
+server:
+  port: ${VOICE_SERVICE_PORT:8085}
+
+spring:
+  application:
+    name: voice-service
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+
+samanvay:
+  voice-url: ${VOICE_SERVICE_URL:http://127.0.0.1:8001}
+  voice-dir: ${VOICE_DIR:../voice}

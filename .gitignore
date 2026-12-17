@@ -7,5 +7,9 @@ __pycache__/
 .DS_Store
 dist/
 build/
+target/
+*.jar
+.idea/
+*.iml
 coverage/
 *.log
