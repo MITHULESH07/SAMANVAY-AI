@@ -1,79 +1,139 @@
-export default function AdminArchitecture(){
+import { ArrowDown, Cpu, Database, FileCheck, Layers, Mic, Server, ShieldCheck, Sparkles } from "lucide-react"
+import Badge from "../../components/ui/Badge"
+import SectionHeader from "../../components/ui/SectionHeader"
+
+function ArchNode({ icon: Icon, title, subtitle, port, tone = "slate" }) {
+  const styles = {
+    navy: "bg-[#0f2140] dark:bg-blue-600 text-white border-[#0f2140] dark:border-blue-500",
+    violet: "bg-violet-50 dark:bg-violet-950/50 text-violet-900 dark:text-violet-200 border-violet-300 dark:border-violet-800",
+    blue: "bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 border-blue-200 dark:border-blue-800",
+    emerald: "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800",
+    teal: "bg-teal-50 dark:bg-teal-950/40 text-teal-900 dark:text-teal-200 border-teal-200 dark:border-teal-800",
+    amber: "bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border-amber-200 dark:border-amber-800",
+    slate: "bg-slate-50 dark:bg-night-elevated text-slate-800 dark:text-slate-100 border-slate-200 dark:border-night-border",
+  }
   return (
-    <div className="max-w-5xl mx-auto px-6 py-6 text-center">
-      <h2 className="text-2xl font-bold dark:text-white">System Architecture (Phase 6)</h2>
-      <p className="text-sm text-slate-500 dark:text-slate-400">Multi-Agent Coordination Platform with LangChain LLM Planning & OpenRAG Knowledge Layer</p>
-      
-      <div className="bg-white dark:bg-night-surface border dark:border-night-border rounded-2xl p-8 mt-6 font-mono text-sm leading-relaxed dark:text-slate-100 shadow-sm">
-        <div className="text-xs font-bold text-slate-400 tracking-wider">CITIZEN INPUT</div>
-        <div>│</div><div>▼</div>
-        <div className="inline-block border-2 border-[#0f2140] dark:border-blue-500 rounded-lg px-6 py-2 bg-blue-50 dark:bg-night-elevated font-semibold">React + Vite Frontend (SSE Stream)</div>
-        <div>│</div><div>▼</div>
-        <div className="inline-block border rounded-lg px-6 py-2 bg-slate-100 dark:bg-night-elevated">Node.js Express API (Async Start)</div>
-        <div>│</div><div>▼</div>
-        <div className="inline-block bg-purple-100 dark:bg-purple-950/50 border border-purple-300 dark:border-purple-800 text-purple-900 dark:text-purple-200 rounded-lg px-6 py-2">
-          LangChain AI Planner (LLM Structured Output)
+    <div className={`border rounded-2xl px-4 py-3.5 text-left shadow-sm ${styles[tone] || styles.slate}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 font-bold text-sm">
+          {Icon && <Icon size={16} className="shrink-0" />}
+          <span>{title}</span>
         </div>
-        <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">ChatPromptTemplate • Zod Schema • Deterministic Fallback</div>
-        <div>│</div><div>▼</div>
-        <div className="inline-block bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 rounded-lg px-6 py-2">
-          Plan Validation Layer (Schema + Tool Boundary Check)
-        </div>
-        <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">Rejects unauthorized agents, unknown tools & hallucinations</div>
-        <div>│</div><div>▼</div>
-        <div className="inline-block bg-[#0f2140] dark:bg-night-primary text-white rounded-lg px-6 py-2">
-          Orchestrator (Deterministic Dispatcher)
-        </div>
-        
-        <div className="grid md:grid-cols-2 gap-6 mt-6 text-left border-t dark:border-night-border pt-6">
-          {/* Path 1: Service Execution */}
-          <div className="bg-slate-50 dark:bg-night-elevated border border-slate-200 dark:border-night-border rounded-xl p-4 text-center">
-            <div className="text-xs font-bold text-blue-600 dark:text-blue-400 tracking-wider uppercase mb-2">⚡ Path 1: Service Execution</div>
-            <div className="inline-block bg-slate-800 text-white rounded-lg px-4 py-1.5 text-xs">
-              Specialized Service Agents (5)
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Identity • Document • Eligibility • GovService • Status</div>
-            <div className="text-xs text-slate-400 my-1">│ ▼</div>
-            <div className="inline-block bg-amber-100 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 rounded-lg px-4 py-1.5 text-xs">
-              MCP Tool Registry (6 Tools)
-            </div>
-            <div className="text-xs text-slate-400 my-1">│ ▼</div>
-            <div className="inline-block bg-blue-50 dark:bg-night-elevated border border-blue-300 dark:border-night-border rounded-lg px-4 py-1.5 text-xs">
-              Service Connectors (5)
-            </div>
-            <div className="text-xs text-slate-400 my-1">│ ▼</div>
-            <div className="inline-block border border-dashed border-red-300 dark:border-red-800 bg-red-50/50 dark:bg-red-950/20 text-red-800 dark:text-red-300 rounded-lg px-4 py-1.5 text-xs">
-              Mock Government APIs [SIMULATED]
-            </div>
-          </div>
-
-          {/* Path 2: Knowledge Retrieval */}
-          <div className="bg-slate-50 dark:bg-night-elevated border border-slate-200 dark:border-night-border rounded-xl p-4 text-center">
-            <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400 tracking-wider uppercase mb-2">📖 Path 2: Knowledge Retrieval</div>
-            <div className="inline-block bg-emerald-700 text-white rounded-lg px-4 py-1.5 text-xs">
-              RAG / Knowledge Agent
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Grounded Querying • Citation Verification • Schema Output</div>
-            <div className="text-xs text-slate-400 my-1">│ ▼</div>
-            <div className="inline-block bg-teal-100 dark:bg-teal-900/30 border border-teal-300 dark:border-teal-700 text-teal-900 dark:text-teal-200 rounded-lg px-4 py-1.5 text-xs">
-              OpenRAG Subsystem (FastAPI :8000 / Langflow :7860)
-            </div>
-            <div className="text-xs text-slate-400 my-1">│ ▼</div>
-            <div className="inline-block bg-indigo-100 dark:bg-indigo-900/30 border border-indigo-300 dark:border-indigo-700 text-indigo-900 dark:text-indigo-200 rounded-lg px-4 py-1.5 text-xs">
-              OpenSearch Vector DB (:9200) + Docling Parser
-            </div>
-            <div className="text-xs text-slate-400 my-1">│ ▼</div>
-            <div className="inline-block border border-dashed border-emerald-400 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300 rounded-lg px-4 py-1.5 text-xs">
-              Government Knowledge Base [DEMO / SYNTHETIC]
-            </div>
-          </div>
-        </div>
-
+        {port && (
+          <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-black/10 dark:bg-white/10">
+            :{port}
+          </span>
+        )}
       </div>
-      <div className="text-xs text-slate-500 dark:text-slate-400 mt-4">
-        Strict Separation: Orchestrator remains Single Source of Truth • OpenRAG is strictly external RAG Knowledge Subsystem
-      </div>
+      {subtitle && <div className="text-xs opacity-80 mt-1 leading-relaxed">{subtitle}</div>}
     </div>
   )
 }
 
+export default function AdminArchitecture() {
+  return (
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <SectionHeader
+        eyebrow="Platform Blueprint"
+        title="Spring Boot Microservices Architecture"
+        description="Unified API Gateway routing requests across specialized Java Spring Boot services and local Python AI sidecars."
+        actions={<Badge tone="info">Multi-Service Topology</Badge>}
+      />
+
+      <div className="bg-white dark:bg-night-surface border border-slate-200/80 dark:border-night-border rounded-3xl p-6 sm:p-8 shadow-soft space-y-5">
+        {/* Top layers */}
+        <div className="max-w-xl mx-auto space-y-2 text-center">
+          <ArchNode
+            icon={Sparkles}
+            title="React + Vite + Tailwind Frontend"
+            subtitle="Citizen Portal & Admin Console · Live SSE Streams · Voice UI"
+            port="5173"
+            tone="blue"
+          />
+          <div className="flex justify-center text-slate-300 dark:text-slate-600"><ArrowDown size={18} /></div>
+          <ArchNode
+            icon={Server}
+            title="Spring Cloud API Gateway"
+            subtitle="Single CORS-enabled entry point routing /api/** to internal services"
+            port="3001"
+            tone="navy"
+          />
+          <div className="flex justify-center text-slate-300 dark:text-slate-600"><ArrowDown size={18} /></div>
+        </div>
+
+        {/* Core microservices grid */}
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <ArchNode
+            icon={Cpu}
+            title="Orchestrator Service"
+            subtitle="AI Planner, Plan Validator, Human-in-the-Loop Approval & SSE Event Bus"
+            port="8081"
+            tone="violet"
+          />
+          <ArchNode
+            icon={Layers}
+            title="Gov Connector Service"
+            subtitle="MCP Tool Registry + Identity, Revenue, Address & Welfare Mock APIs"
+            port="8082"
+            tone="amber"
+          />
+          <ArchNode
+            icon={FileCheck}
+            title="Document Service"
+            subtitle="PDFBox parsing, synthetic fixture templates & verification checks"
+            port="8083"
+            tone="emerald"
+          />
+          <ArchNode
+            icon={Database}
+            title="RAG Service"
+            subtitle="PDF upload, chunking, grounded search & citation builder"
+            port="8084"
+            tone="teal"
+          />
+          <ArchNode
+            icon={Mic}
+            title="Voice Service"
+            subtitle="Proxies speech-to-text & offline text-to-speech synthesis"
+            port="8085"
+            tone="blue"
+          />
+          <ArchNode
+            icon={ShieldCheck}
+            title="Admin Service"
+            subtitle="Aggregates agent metrics, tool stats, dashboard KPIs & health checks"
+            port="8086"
+            tone="violet"
+          />
+        </div>
+
+        {/* Sidecars */}
+        <div className="pt-4 border-t border-slate-100 dark:border-night-border">
+          <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500 text-center mb-4">
+            Local AI Sidecars (Python)
+          </div>
+          <div className="grid sm:grid-cols-2 gap-4 max-w-2xl mx-auto">
+            <ArchNode
+              icon={Mic}
+              title="Local Voice Server"
+              subtitle="Whisper STT + Offline TTS engine (voice_server.py)"
+              port="8001"
+              tone="slate"
+            />
+            <ArchNode
+              icon={Database}
+              title="ChromaDB Vector Sidecar"
+              subtitle="Local embedding & vector similarity store (chroma_server.py)"
+              port="8002"
+              tone="teal"
+            />
+          </div>
+        </div>
+      </div>
+
+      <p className="text-center text-xs text-slate-400 dark:text-slate-500">
+        All services start together via <code className="font-mono">start-all.ps1</code> or <code className="font-mono">start-samanvay.bat</code>
+      </p>
+    </div>
+  )
+}

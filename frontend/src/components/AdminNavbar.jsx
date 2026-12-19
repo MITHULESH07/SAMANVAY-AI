@@ -1,6 +1,20 @@
 import { Link, useLocation } from "react-router-dom"
-import { Activity, Workflow, Bot, Wrench, Layers, HeartPulse, Network, Sun, Moon } from "lucide-react"
+import {
+  Activity,
+  Workflow,
+  Bot,
+  Wrench,
+  Layers,
+  HeartPulse,
+  Network,
+  BookOpen,
+  Sun,
+  Moon,
+  MessagesSquare,
+  ShieldCheck,
+} from "lucide-react"
 import { useApp } from "../context/AppContext"
+import { cn } from "../utils/cn"
 
 const LINKS = [
   { to: "/admin", label: "Dashboard", icon: Activity, exact: true },
@@ -10,40 +24,98 @@ const LINKS = [
   { to: "/admin/services", label: "Services", icon: Layers, exact: false },
   { to: "/admin/health", label: "Health", icon: HeartPulse, exact: false },
   { to: "/admin/architecture", label: "Architecture", icon: Network, exact: false },
-];
+  { to: "/admin/knowledge", label: "RAG Store", icon: BookOpen, exact: false },
+]
 
-export default function AdminNavbar(){
-  const loc = useLocation();
-  const { theme, toggleTheme } = useApp();
-  const isActive = (l) => l.exact ? loc.pathname === l.to : loc.pathname === l.to || loc.pathname.startsWith(l.to + "/");
+export default function AdminNavbar() {
+  const loc = useLocation()
+  const { theme, toggleTheme } = useApp()
+  const isActive = (l) =>
+    l.exact ? loc.pathname === l.to : loc.pathname === l.to || loc.pathname.startsWith(l.to + "/")
 
   return (
-    <nav className="sticky top-0 z-50 bg-white dark:bg-night-surface border-b dark:border-night-border">
-      <div className="flex items-center justify-between px-4 md:px-6 py-3 gap-3 flex-wrap">
-        <Link to="/admin" className="flex items-center gap-3">
-          <div className="w-9 h-9 bg-violet-700 rounded-lg flex items-center justify-center text-white font-bold text-sm">S</div>
-          <div>
-            <div className="font-bold leading-none text-[#0f2140] dark:text-slate-100">Samanvay AI</div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 tracking-widest">ADMIN CONSOLE • DEMO</div>
+    <header className="sticky top-0 z-50 bg-white/85 dark:bg-night-surface/90 backdrop-blur-lg border-b border-slate-200/80 dark:border-night-border">
+      <div className="max-w-7xl mx-auto flex items-center justify-between px-4 md:px-6 h-16 gap-3">
+        <Link
+          to="/admin"
+          className="flex items-center gap-3 shrink-0 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded-xl"
+        >
+          <div className="w-9 h-9 bg-gradient-to-br from-violet-700 to-indigo-600 rounded-xl flex items-center justify-center text-white font-bold text-sm shadow-sm transition-transform group-hover:scale-105">
+            <ShieldCheck size={18} />
+          </div>
+          <div className="leading-tight">
+            <div className="font-bold text-[15px] tracking-tight text-[#0f2140] dark:text-white">
+              Samanvay AI
+            </div>
+            <div className="text-[10px] font-semibold text-violet-600 dark:text-violet-400 tracking-[0.14em] uppercase">
+              Admin Console
+            </div>
           </div>
         </Link>
-        <div className="hidden lg:flex gap-1 flex-wrap">
-          {LINKS.map(l => (
-            <Link key={l.to} to={l.to} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm ${isActive(l) ? "bg-violet-700 text-white" : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-night-elevated"}`}><l.icon size={14} />{l.label}</Link>
-          ))}
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full border bg-violet-100 dark:bg-violet-900/40 text-violet-800 dark:text-violet-200 border-violet-300 dark:border-violet-700">ADMIN CONSOLE</span>
-          <button onClick={toggleTheme} title="Toggle theme" className="w-8 h-8 rounded-full border dark:border-night-border flex items-center justify-center text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-night-elevated">
+
+        <nav aria-label="Admin navigation" className="hidden xl:flex items-center gap-1 bg-slate-100/80 dark:bg-night-elevated/80 p-1 rounded-full border border-slate-200/60 dark:border-night-border">
+          {LINKS.map((l) => {
+            const active = isActive(l)
+            return (
+              <Link
+                key={l.to}
+                to={l.to}
+                className={cn(
+                  "flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500",
+                  active
+                    ? "bg-violet-700 dark:bg-violet-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70"
+                )}
+              >
+                <l.icon size={13} />
+                {l.label}
+              </Link>
+            )
+          })}
+        </nav>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <Link
+            to="/citizen"
+            title="Switch to Citizen Portal"
+            className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-full border border-slate-200 dark:border-night-border text-slate-600 dark:text-slate-300 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 dark:hover:bg-blue-950/40 dark:hover:text-blue-300 dark:hover:border-blue-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <MessagesSquare size={13} />
+            Citizen View
+          </Link>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            title={theme === "dark" ? "Light mode" : "Dark mode"}
+            className="w-9 h-9 rounded-full border border-slate-200 dark:border-night-border flex items-center justify-center text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-night-elevated transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+          >
             {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
           </button>
         </div>
       </div>
-      <div className="lg:hidden flex gap-1 px-4 pb-2 overflow-x-auto">
-        {LINKS.map(l => (
-          <Link key={l.to} to={l.to} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs whitespace-nowrap ${isActive(l) ? "bg-violet-700 text-white" : "text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-night-elevated"}`}><l.icon size={12} />{l.label}</Link>
-        ))}
-      </div>
-    </nav>
+
+      <nav aria-label="Mobile admin navigation" className="xl:hidden flex gap-1.5 px-4 pb-2.5 overflow-x-auto">
+        {LINKS.map((l) => {
+          const active = isActive(l)
+          return (
+            <Link
+              key={l.to}
+              to={l.to}
+              className={cn(
+                "flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors",
+                active
+                  ? "bg-violet-700 dark:bg-violet-600 text-white"
+                  : "text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-night-elevated"
+              )}
+            >
+              <l.icon size={12} />
+              {l.label}
+            </Link>
+          )
+        })}
+      </nav>
+    </header>
   )
 }

@@ -2,18 +2,79 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Light mode — original Samanvay theme, unchanged */
-body{font-family:Inter,system-ui,sans-serif;background:#f8fafc;color:#0f172a}
-
-/* Dark mode */
-.dark{color-scheme:dark;background-color:#0B1120;color:#F8FAFC}
-.dark body{background-color:#0B1120;color:#F8FAFC}
-.dark #root{background-color:#0B1120;color:#F8FAFC;min-height:100vh}
-
-/* Safety net: default element borders adapt to dark surfaces.
-   Explicit border-color utilities (e.g. border-amber-300) still win. */
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background-color: #f8fafc;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dark {
+    color-scheme: dark;
+    background-color: #080d1a;
+    color: #f8fafc;
+  }
+
+  .dark body {
+    background-color: #080d1a;
+    color: #f8fafc;
+  }
+
+  .dark #root {
+    background-color: #080d1a;
+    color: #f8fafc;
+    min-height: 100vh;
+  }
+
   .dark *, .dark ::before, .dark ::after {
-    border-color: #253047;
+    border-color: #1e293b;
+  }
+}
+
+@layer utilities {
+  .bg-grid-pattern {
+    background-image: linear-gradient(to right, rgba(15, 33, 64, 0.04) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(15, 33, 64, 0.04) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  .dark .bg-grid-pattern {
+    background-image: linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  .animate-fade-in {
+    animation: fadeInUp 0.35s ease-out both;
+  }
+
+  .animate-waveform {
+    animation: waveform 0.9s ease-in-out infinite;
+  }
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes waveform {
+  0%, 100% {
+    transform: scaleY(0.4);
+  }
+  50% {
+    transform: scaleY(1);
   }
 }

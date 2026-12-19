@@ -7,6 +7,7 @@ import Home from "./pages/Home"
 import Workspace from "./pages/Workspace"
 import Applications from "./pages/Applications"
 import MyProfile from "./pages/MyProfile"
+import KnowledgeBase from "./pages/KnowledgeBase"
 import AdminDashboard from "./pages/admin/Dashboard"
 import AdminRequests from "./pages/admin/Requests"
 import RequestDetail from "./pages/admin/RequestDetail"
@@ -38,6 +39,7 @@ export default function App(){
             <Route path="workspace" element={<Workspace/>}/>
             <Route path="applications" element={<Applications/>}/>
             <Route path="applications/:id" element={<Applications/>}/>
+            <Route path="knowledge" element={<KnowledgeBase/>}/>
           </Route>
 
           {/* Admin console */}
@@ -50,6 +52,7 @@ export default function App(){
             <Route path="services" element={<AdminServices/>}/>
             <Route path="health" element={<AdminHealth/>}/>
             <Route path="architecture" element={<AdminArchitecture/>}/>
+            <Route path="knowledge" element={<KnowledgeBase/>}/>
           </Route>
 
           {/* Legacy redirects — preserve old URLs */}

@@ -59,6 +59,39 @@ export async function getDocumentTemplates() {
   return handle(await fetch(`${BASE}/documents/templates`));
 }
 
+// ---- RAG PDF Knowledge Pipeline ----
+export async function uploadRagPdf(formData) {
+  const r = await fetch(`${BASE}/rag/documents/upload`, {
+    method: "POST",
+    body: formData,
+  });
+  return handle(r);
+}
+
+export async function getRagDocuments() {
+  return handle(await fetch(`${BASE}/rag/documents`));
+}
+
+export async function deleteRagDocument(id) {
+  const r = await fetch(`${BASE}/rag/documents/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  return handle(r);
+}
+
+export function getRagDocumentFileUrl(id) {
+  return `${BASE}/rag/documents/${encodeURIComponent(id)}/file`;
+}
+
+export async function searchRagKnowledge(query, limit = 4) {
+  const r = await fetch(`${BASE}/rag/search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, options: { limit } }),
+  });
+  return handle(r);
+}
+
 // ---- Local Open-Source Voice (Whisper STT + Offline TTS) ----
 export async function transcribeVoice(audioBlob, filename = "recording.webm") {
   const formData = new FormData();

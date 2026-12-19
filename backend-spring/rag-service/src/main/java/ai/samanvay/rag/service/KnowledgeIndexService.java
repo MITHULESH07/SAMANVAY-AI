@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -31,7 +32,7 @@ public class KnowledgeIndexService {
     private static final Pattern H2_PATTERN = Pattern.compile("^##\\s+(.+)$", Pattern.MULTILINE);
 
     private final Path knowledgeRoot;
-    private volatile List<KnowledgeDoc> cachedDocs;
+    private volatile CopyOnWriteArrayList<KnowledgeDoc> cachedDocs;
 
     public KnowledgeIndexService(@Value("${samanvay.knowledge-dir:../knowledge}") String knowledgeDir) {
         Path p = Paths.get(knowledgeDir).toAbsolutePath().normalize();
@@ -46,15 +47,36 @@ public class KnowledgeIndexService {
         this.knowledgeRoot = p;
     }
 
+    public Path getKnowledgeRoot() {
+        return knowledgeRoot;
+    }
+
     public List<KnowledgeDoc> getKnowledgeIndex() {
         if (cachedDocs == null) {
             synchronized (this) {
                 if (cachedDocs == null) {
-                    cachedDocs = loadAllDocuments();
+                    cachedDocs = new CopyOnWriteArrayList<>(loadAllDocuments());
                 }
             }
         }
         return cachedDocs;
+    }
+
+    public void addOrReplaceDocument(KnowledgeDoc doc) {
+        if (doc == null || doc.id() == null) return;
+        getKnowledgeIndex(); // ensure markdown docs are initialized
+        synchronized (this) {
+            cachedDocs.removeIf(d -> doc.id().equals(d.id()));
+            cachedDocs.add(doc);
+        }
+    }
+
+    public boolean removeDocumentById(String docId) {
+        if (docId == null || docId.isBlank()) return false;
+        getKnowledgeIndex();
+        synchronized (this) {
+            return cachedDocs.removeIf(d -> docId.equals(d.id()));
+        }
     }
 
     private List<KnowledgeDoc> loadAllDocuments() {
@@ -107,31 +129,48 @@ public class KnowledgeIndexService {
         if (query == null || query.isBlank()) return List.of();
         List<String> terms = Arrays.stream(query.toLowerCase().replaceAll("[^a-z0-9\\s]", " ").split("\\s+"))
                 .filter(t -> t.length() > 2 && !STOP_WORDS.contains(t))
+                .distinct()
                 .toList();
         if (terms.isEmpty()) return List.of();
 
         List<ScoredSection> scored = new ArrayList<>();
         for (KnowledgeDoc doc : getKnowledgeIndex()) {
+            String titleLower = doc.title().toLowerCase();
+            String metaLower = doc.metadata().toString().toLowerCase();
             for (Section sec : doc.sections()) {
-                String haystack = (doc.title() + " " + sec.title() + " " + sec.content() + " " + doc.metadata()).toLowerCase();
+                String secTitleLower = sec.title().toLowerCase();
+                String secContentLower = sec.content().toLowerCase();
+                String haystack = titleLower + " " + secTitleLower + " " + secContentLower + " " + metaLower;
                 int score = 0;
                 int matched = 0;
                 for (String term : terms) {
                     if (haystack.contains(term)) {
                         matched++;
-                        if (doc.title().toLowerCase().contains(term)) score += 6;
-                        if (sec.title().toLowerCase().contains(term)) score += 4;
-                        score += 2;
+                        if (titleLower.contains(term)) score += 6;
+                        if (secTitleLower.contains(term)) score += 4;
+                        int tf = Math.min(4, countOccurrences(secContentLower, term));
+                        score += 2 + tf;
                     }
                 }
                 if (score >= 4 && matched > 0) {
                     Map<String, String> meta = new LinkedHashMap<>(doc.metadata());
                     meta.put("filename", doc.filename());
+                    meta.put("docId", doc.id());
                     scored.add(new ScoredSection(score, doc.relativePath(), doc.title(), sec.title(), sec.content(), meta));
                 }
             }
         }
         scored.sort((a, b) -> Integer.compare(b.score(), a.score()));
         return scored.stream().limit(Math.max(1, limit)).toList();
+    }
+
+    private int countOccurrences(String text, String term) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = text.indexOf(term, idx)) != -1) {
+            count++;
+            idx += term.length();
+        }
+        return count;
     }
 }

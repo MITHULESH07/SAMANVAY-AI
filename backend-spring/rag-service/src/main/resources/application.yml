@@ -4,6 +4,15 @@ server:
 spring:
   application:
     name: rag-service
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
 
 samanvay:
   knowledge-dir: ${KNOWLEDGE_DIR:../knowledge}
+  rag-upload-dir: ${RAG_UPLOAD_DIR:../knowledge/uploads}
+  chroma-url: ${CHROMA_SERVICE_URL:http://127.0.0.1:8002}
+  ollama-url: ${OLLAMA_BASE_URL:http://127.0.0.1:11434}
+  ollama-model: ${OLLAMA_RAG_MODEL:qwen3:4b}
+  ollama-enabled: ${OLLAMA_RAG_ENABLED:true}
