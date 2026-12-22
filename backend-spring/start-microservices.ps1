@@ -3,6 +3,9 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 $services = @(
+    @{ Name = "aadhaar-service";       Port = 8091; Jar = "$root\aadhaar-service\target\aadhaar-service-1.0.0.jar" },
+    @{ Name = "pan-service";           Port = 8092; Jar = "$root\pan-service\target\pan-service-1.0.0.jar" },
+    @{ Name = "voter-id-service";      Port = 8093; Jar = "$root\voter-id-service\target\voter-id-service-1.0.0.jar" },
     @{ Name = "gov-connector-service"; Port = 8082; Jar = "$root\gov-connector-service\target\gov-connector-service-1.0.0.jar" },
     @{ Name = "document-service";      Port = 8083; Jar = "$root\document-service\target\document-service-1.0.0.jar" },
     @{ Name = "rag-service";           Port = 8084; Jar = "$root\rag-service\target\rag-service-1.0.0.jar" },

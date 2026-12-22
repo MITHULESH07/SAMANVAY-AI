@@ -463,17 +463,6 @@ export default function Workspace() {
                 )
               })}
             </div>
-
-            {reviewRequestId && (
-              <button
-                type="button"
-                onClick={() => nav(`/admin/requests/${encodeURIComponent(reviewRequestId)}`)}
-                className="mt-4 w-full inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-violet-600 dark:hover:text-violet-400 py-2 rounded-xl border border-dashed border-slate-200 dark:border-night-border transition-colors"
-              >
-                <ExternalLink size={12} />
-                Inspect Admin Trace
-              </button>
-            )}
           </div>
         </div>
 

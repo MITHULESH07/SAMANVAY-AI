@@ -16,7 +16,7 @@ spring:
         - id: orchestrator-service
           uri: ${ORCHESTRATOR_SERVICE_URL:http://127.0.0.1:8081}
           predicates:
-            - Path=/api/orchestrate/**,/api/agents/**
+            - Path=/api/auth/**,/api/orchestrate/**,/api/agents/**,/api/mcp/**,/api/profiles/**
         - id: gov-connector-service
           uri: ${GOV_CONNECTOR_URL:http://127.0.0.1:8082}
           predicates:
@@ -37,6 +37,18 @@ spring:
           uri: ${ADMIN_SERVICE_URL:http://127.0.0.1:8086}
           predicates:
             - Path=/api/admin/**
+        - id: aadhaar-service
+          uri: ${AADHAAR_SERVICE_URL:http://127.0.0.1:8091}
+          predicates:
+            - Path=/api/aadhaar/**
+        - id: pan-service
+          uri: ${PAN_SERVICE_URL:http://127.0.0.1:8092}
+          predicates:
+            - Path=/api/pan/**
+        - id: voter-id-service
+          uri: ${VOTER_ID_SERVICE_URL:http://127.0.0.1:8093}
+          predicates:
+            - Path=/api/voter/**
 
 samanvay:
   frontend-dist: ${FRONTEND_DIST:../frontend/dist}

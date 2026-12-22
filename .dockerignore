@@ -8,7 +8,6 @@ __pycache__
 .git
 .env
 .env.*
-openrag
 graphify-out
 frontend/dist
 *.log

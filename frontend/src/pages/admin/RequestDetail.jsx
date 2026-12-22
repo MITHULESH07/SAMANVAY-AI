@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useParams, Link } from "react-router-dom"
-import { getAdminRequest, getEventsUrl } from "../../services/api"
+import { getEventsUrl } from "../../services/api"
+import { getAdminRequest } from "../../services/adminApi"
 import {
   CheckCircle,
   XCircle,
@@ -48,7 +49,7 @@ function formatLogLine(ev) {
     case "rag_search_started":
       return { time, tag: "RAG", msg: `searching knowledge for "${ev.query || ""}"`, status: "start" }
     case "rag_search_completed":
-      return { time, tag: "RAG", msg: `retrieved ${ev.retrievedChunks} chunks from ${ev.provider || "OpenRAG"} (${ev.durationMs}ms)`, status: "ok" }
+      return { time, tag: "RAG", msg: `retrieved ${ev.retrievedChunks} chunks from ${ev.provider || "Local RAG"} (${ev.durationMs}ms)`, status: "ok" }
     case "rag_completed":
       return { time, tag: "RAG", msg: `knowledge grounded=${ev.grounded} (${ev.durationMs}ms)`, status: "ok" }
     case "rag_failed":
@@ -803,7 +804,7 @@ export default function RequestDetail() {
               <div className="space-y-1.5 text-xs">
                 <div className="flex justify-between py-1 border-b dark:border-night-border text-slate-600 dark:text-slate-300">
                   <span>Provider:</span>
-                  <span className="font-mono font-semibold">{data.knowledge.provider || "OpenRAG"}</span>
+                  <span className="font-mono font-semibold">{data.knowledge.provider || "Local RAG"}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b dark:border-night-border text-slate-600 dark:text-slate-300">
                   <span>Retrieved Chunks:</span>

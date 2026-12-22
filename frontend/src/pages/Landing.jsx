@@ -1,7 +1,6 @@
 import { Link } from "react-router-dom"
 import {
   MessagesSquare,
-  ShieldCheck,
   ArrowRight,
   CheckCircle2,
   Cpu,
@@ -9,7 +8,6 @@ import {
   BookOpen,
   UserCheck,
   Sparkles,
-  Activity,
 } from "lucide-react"
 import Badge from "../components/ui/Badge"
 
@@ -57,20 +55,20 @@ export default function Landing() {
           </div>
         </div>
 
-        {/* Portal selector cards */}
-        <div className="grid md:grid-cols-2 gap-6 mt-12 max-w-4xl mx-auto">
+        {/* Citizen Portal entry card */}
+        <div className="mt-12 max-w-xl mx-auto">
           <div className="group bg-white dark:bg-night-surface border border-slate-200/90 dark:border-night-border rounded-3xl p-7 sm:p-8 shadow-soft hover:shadow-glow transition-all duration-300 flex flex-col">
             <div className="flex items-center justify-between">
               <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0f2140] to-blue-700 text-white flex items-center justify-center shadow-sm">
                 <MessagesSquare size={22} />
               </div>
-              <Badge tone="success" dot>Citizen Facing</Badge>
+              <Badge tone="success" dot>Citizen Portal</Badge>
             </div>
             <h2 className="mt-5 text-2xl font-bold tracking-tight text-[#0f2140] dark:text-white">
               Citizen Portal
             </h2>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              A calm, conversational assistant that guides citizens through certificates, address updates, schemes, and document checks.
+              A calm, conversational assistant that guides citizens through Aadhaar, PAN, Voter ID, certificates, address updates, schemes, and document checks.
             </p>
             <ul className="mt-5 space-y-2.5 text-xs text-slate-600 dark:text-slate-300 flex-1">
               {[
@@ -89,40 +87,6 @@ export default function Landing() {
               className="mt-7 inline-flex items-center justify-center gap-2 bg-[#0f2140] dark:bg-blue-600 text-white px-5 py-3.5 rounded-xl text-sm font-semibold hover:bg-[#1a3a5c] dark:hover:bg-blue-500 transition-all shadow-sm group-hover:gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               Enter Citizen Portal
-              <ArrowRight size={16} />
-            </Link>
-          </div>
-
-          <div className="group bg-white dark:bg-night-surface border border-slate-200/90 dark:border-night-border rounded-3xl p-7 sm:p-8 shadow-soft hover:shadow-md hover:border-violet-300 dark:hover:border-violet-700 transition-all duration-300 flex flex-col">
-            <div className="flex items-center justify-between">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-violet-700 to-indigo-600 text-white flex items-center justify-center shadow-sm">
-                <ShieldCheck size={22} />
-              </div>
-              <Badge tone="admin" dot>Observability</Badge>
-            </div>
-            <h2 className="mt-5 text-2xl font-bold tracking-tight text-[#0f2140] dark:text-white">
-              Admin Console
-            </h2>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Real-time observability over the orchestration engine, specialist agents, MCP tool calls, RAG vector store, and service health.
-            </p>
-            <ul className="mt-5 space-y-2.5 text-xs text-slate-600 dark:text-slate-300 flex-1">
-              {[
-                "Live request trace viewer with raw SSE technical event stream",
-                "Agent, MCP Tool & simulated Government Connector telemetry",
-                "Microservices health monitor & PDF RAG pipeline management",
-              ].map((item) => (
-                <li key={item} className="flex items-start gap-2">
-                  <Activity size={15} className="text-violet-500 shrink-0 mt-0.5" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-            <Link
-              to="/admin"
-              className="mt-7 inline-flex items-center justify-center gap-2 bg-violet-700 dark:bg-violet-600 text-white px-5 py-3.5 rounded-xl text-sm font-semibold hover:bg-violet-800 dark:hover:bg-violet-500 transition-all shadow-sm group-hover:gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
-            >
-              Open Admin Console
               <ArrowRight size={16} />
             </Link>
           </div>

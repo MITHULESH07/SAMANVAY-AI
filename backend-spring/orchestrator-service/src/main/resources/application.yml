@@ -8,3 +8,11 @@ spring:
 samanvay:
   gov-connector-url: ${GOV_CONNECTOR_URL:http://127.0.0.1:8082}
   rag-service-url: ${RAG_SERVICE_URL:http://127.0.0.1:8084}
+  db:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/samanvay}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:${PGPASSWORD:postgres}}
+  mcp:
+    aadhaar-url: ${AADHAAR_SERVICE_URL:http://127.0.0.1:8091}
+    pan-url: ${PAN_SERVICE_URL:http://127.0.0.1:8092}
+    voter-url: ${VOTER_ID_SERVICE_URL:http://127.0.0.1:8093}

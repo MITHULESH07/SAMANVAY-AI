@@ -6,56 +6,90 @@
 
 ---
 
-## AI & System Architecture (Phase 6: Multi-Agent + OpenRAG)
+## System Architecture (Spring Boot Microservices + Local RAG)
 
 ```mermaid
-flowchart TD
-    Citizen["Citizen Natural Language Query"] --> API["Node.js Express API"]
-    API --> Planner["LangChain AI Planner\n(ChatPromptTemplate + Zod Schema)"]
-    Planner --> LLM["LLM (OpenAI / Groq / Anthropic)"]
-    LLM --> RawPlan["Structured Output"]
-    RawPlan --> Validator{"Plan Validator\n(Schema & Tool Boundary)"}
-    
-    Validator -- "Valid Plan" --> Orchestrator["Orchestrator\n(Deterministic Dispatcher)"]
-    Validator -- "Invalid / Error / No Key" --> Fallback["Deterministic Rule-Based Fallback"]
-    Fallback --> Orchestrator
-
-    subgraph ServiceExecution ["Path 1: Service Execution"]
-        Orchestrator --> Identity["Identity Agent"]
-        Orchestrator --> Document["Document Agent"]
-        Orchestrator --> GovService["Government Service Agent"]
-        Orchestrator --> Eligibility["Eligibility Agent"]
-        Orchestrator --> Status["Status Agent"]
-
-        Identity & Document & GovService & Eligibility & Status --> MCP["MCP Tool Registry"]
-        MCP --> Connectors["Department Service Connectors"]
-        Connectors --> MockAPIs["Mock Government APIs\n(SIMULATED ONLY)"]
+flowchart TB
+    subgraph Client ["Client Tier — React 19 + Vite + Tailwind (:5173)"]
+        CitizenUI["Citizen Portal\n(Landing, Home, Workspace,\nApplications, KnowledgeBase, MyProfile)"]
+        AdminUI["Admin Console\n(Dashboard, Requests, RequestDetail,\nAgents, Services, Tools, Health, Architecture)"]
     end
 
-    subgraph KnowledgeRetrieval ["Path 2: Grounded Knowledge Retrieval"]
-        Orchestrator --> RAGAgent["RAG / Knowledge Agent"]
-        RAGAgent --> OpenRAGModule["OpenRAG Client Module\n(backend/src/rag/)"]
-        OpenRAGModule --> OpenRAG["OpenRAG Subsystem\n(FastAPI :8000 / Langflow :7860)"]
-        OpenRAG --> OpenSearch[("OpenSearch Vector DB :9200\n+ Docling Parser")]
-        OpenSearch --> KB["Government Knowledge Base\n(DEMO / SYNTHETIC)"]
+    subgraph Edge ["Edge / Routing Tier"]
+        Gateway["API Gateway (:3001)\nSpring Cloud Gateway + CORS\n+ Static SPA Fallback"]
     end
 
-    Orchestrator -.-> SSE["Server-Sent Events Stream (SSE)"]
-    SSE -.-> Admin["Admin Console Trace & Metrics"]
-    SSE -.-> CitizenUI["Citizen Friendly Progress View"]
+    subgraph Microservices ["Application Tier — Spring Boot 3.4.2 / Java 21"]
+        Orch["orchestrator-service (:8081)\nPlanner • Validator • Fallback\nApproval • SSE EventBus"]
+        Gov["gov-connector-service (:8082)\nMCP Tool Registry • Mock Gov APIs"]
+        Doc["document-service (:8083)\nDocument Verification"]
+        Rag["rag-service (:8084)\nPDFBox Ingest • RagSearchService\nKnowledgeIndex Fallback"]
+        Voice["voice-service (:8085)\nVoice Proxy"]
+        Admin["admin-service (:8086)\nTelemetry & Health Aggregation"]
+        Common[["samanvay-common\nShared Models & Utilities"]]
+    end
+
+    subgraph Sidecars ["Local Python Sidecars (FastAPI)"]
+        VoicePy["voice_server.py (:8001)\nfaster-whisper STT • pyttsx3 TTS"]
+        ChromaPy["chroma_server.py (:8002)\nChromaDB Vector Store"]
+    end
+
+    subgraph AI ["AI / LLM Layer"]
+        Ollama["Ollama (:11434)\nqwen3-embedding:0.6b • qwen3:4b"]
+        CloudLLM["External LLMs (Optional)\nOpenAI / Groq / Anthropic"]
+    end
+
+    subgraph Data ["Data & Knowledge Layer (DEMO / SYNTHETIC)"]
+        KB[("knowledge/")]
+        ChromaDB[("knowledge/uploads/chromadb")]
+    end
+
+    CitizenUI & AdminUI -- "REST / Multipart / SSE" --> Gateway
+    Gateway --> Orch & Gov & Doc & Rag & Voice & Admin
+    Orch -- "MCP Tool Calls" --> Gov
+    Orch -- "Read-Only RAG" --> Rag
+    Orch -. "Planning" .-> CloudLLM
+    Admin --> Orch & Gov & Rag
+    Voice --> VoicePy
+    Rag --> ChromaPy & Ollama & KB
+    ChromaPy --> Ollama & ChromaDB
+    Orch & Gov & Rag & Admin -.-> Common
 ```
 
 ### Key Architectural Tenets
 
-1. **Why OpenRAG is Kept Separate from the Orchestrator**: OpenRAG (`langflow-ai/openrag`) is a specialized RAG engine responsible for document ingestion, chunking, embedding, vector storage (OpenSearch), and semantic retrieval. The Samanvay Orchestrator remains the single deterministic source of truth for workflow state, citizen security, and cross-agent execution.
-2. **Strict Boundary Separation**:
-   - **Service Agents** exclusively handle state-changing citizen actions (updating addresses, applying for certificates) through the MCP Tool Registry and Connectors.
-   - **The RAG Agent** is strictly read-only and handles knowledge queries (document requirements, scheme guidelines, citizen FAQs). The RAG agent never executes service mutations.
-3. **Plan Validation Layer**: Every LLM-generated plan passes through strict Zod schema, allowed-agent, and registered-tool validation before execution.
-4. **Resilience & Zero-Config Fallbacks**:
-   - If LLM API credentials are not set, the system falls back to the deterministic rule-based planner.
-   - If OpenRAG services are offline or disabled, the RAG layer gracefully falls back to the local structured knowledge index without failing citizen requests or hallucinating.
-5. **100% Grounded Citations**: Citizen and Admin interfaces only present verified citations returned by the knowledge subsystem.
+1. **Strict Boundary Separation**:
+   - **Service Agents** exclusively handle state-changing citizen actions (updating addresses, applying for certificates) through `orchestrator-service` → `gov-connector-service` (`McpToolRegistry`).
+   - **The RAG Subsystem** (`rag-service` + `rag-chroma`) is strictly read-only for grounded knowledge queries (document requirements, scheme guidelines, FAQs).
+2. **Plan Validation Layer**: Every LLM-generated plan passes through strict schema, allowed-agent, and registered-tool validation (`PlanValidatorService`) before execution.
+3. **Resilience & Zero-Config Fallbacks**:
+   - If LLM API credentials are omitted or a plan fails validation, `FallbackPlannerService` handles deterministic rule-based planning.
+   - If ChromaDB or Ollama are offline, `rag-service` falls back to its local `KnowledgeIndexService` over `knowledge/`.
+
+---
+
+## Project Structure
+
+```text
+Samanvay AI/
+├── backend-spring/
+│   ├── api-gateway/             # Spring Cloud Gateway (:3001)
+│   ├── orchestrator-service/    # AI planner, validator, SSE orchestrator (:8081)
+│   ├── gov-connector-service/   # MCP tool registry & mock gov APIs (:8082)
+│   ├── document-service/        # Document verification (:8083)
+│   ├── rag-service/             # RAG search, PDFBox ingest & local fallback (:8084)
+│   ├── voice-service/           # Proxy to local FastAPI voice server (:8085)
+│   ├── admin-service/           # Admin observability & health aggregation (:8086)
+│   ├── samanvay-common/         # Shared Java models & utilities
+│   ├── rag-chroma/              # Python FastAPI ChromaDB sidecar (:8002)
+│   ├── voice/                   # Python FastAPI faster-whisper + pyttsx3 (:8001)
+│   ├── pom.xml                  # Maven parent project (Java 21, Spring Boot 3.4.2)
+│   └── start-microservices.ps1
+├── frontend/                    # React 19 + Vite + Tailwind CSS UI (:5173)
+├── knowledge/                   # Synthetic demo knowledge base & uploads
+├── start-all.ps1                # Unified launcher (microservices + sidecars + UI)
+└── start-samanvay.bat           # Windows double-click wrapper for start-all.ps1
+```
 
 ---
 
@@ -72,73 +106,56 @@ flowchart TD
 
 ---
 
-## Environment Variables
-
-Create a `.env` file in the `backend/` directory:
-
-```env
-# Server Configuration
-PORT=3001
-
-# LLM Configuration (Optional — deterministic fallback works if omitted)
-LLM_PROVIDER=openai       # openai | groq | anthropic
-LLM_MODEL=gpt-4o-mini     # e.g. gpt-4o-mini, llama-3.3-70b-versatile
-LLM_API_KEY=your-api-key  # Provider API Key
-LLM_BASE_URL=             # Optional custom API base URL
-LLM_TEMPERATURE=0         # Deterministic planning temperature
-
-# OpenRAG Subsystem Configuration (Optional — local markdown fallback works if omitted)
-OPENRAG_ENABLED=true
-OPENRAG_BASE_URL=http://localhost:8000
-OPENRAG_API_KEY=
-OPENRAG_MCP_URL=http://localhost:8000/mcp
-```
-
----
-
 ## Quick Start
 
-### 1. (Optional) Run OpenRAG via Docker Compose
-```bash
-# Clone and start OpenRAG services (FastAPI on 8000, Langflow on 7860, OpenSearch on 9200)
-git clone https://github.com/langflow-ai/openrag.git
-cd openrag
-docker compose up -d
+### Start Everything (Recommended)
+
+```powershell
+.\start-all.ps1
 ```
 
-### 2. Start Samanvay Backend
-```bash
-cd backend
-npm install
-npm start   # Running on http://localhost:3001
+Optional flags:
+
+```powershell
+.\start-all.ps1 -Rebuild       # Rebuild Maven JARs before starting
+.\start-all.ps1 -NoVoice       # Skip local Python voice server (:8001)
+.\start-all.ps1 -NoChroma      # Skip local Python ChromaDB sidecar (:8002)
+.\start-all.ps1 -NoFrontend    # Skip Vite dev server (:5173)
+.\start-all.ps1 -NoBrowser     # Do not auto-open browser
 ```
 
-### 3. Start Samanvay Frontend
-```bash
-cd ../frontend
-npm install
-npm run dev # Running on http://localhost:5173
+- **Frontend UI**: `http://localhost:5173`
+- **API Gateway**: `http://localhost:3001`
+
+### Local Environment Variables
+
+Copy `.env.example` to `backend-spring/.env` (optional — deterministic fallbacks work without external keys):
+
+```env
+PORT=3001
+LLM_PROVIDER=openai
+LLM_MODEL=gpt-4o-mini
+LLM_API_KEY=your-api-key-here
+CHROMA_SERVICE_URL=http://127.0.0.1:8002
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_EMBED_MODEL=qwen3-embedding:0.6b
+OLLAMA_RAG_MODEL=qwen3:4b
+OLLAMA_RAG_ENABLED=true
+VOICE_SERVICE_URL=http://127.0.0.1:8001
 ```
 
 ---
 
-## API Endpoints
+## Key API Endpoints (via API Gateway `:3001`)
 
-### Citizen & Orchestration
+### Citizen, Orchestration & RAG
 - `POST /api/orchestrate` — Starts asynchronous multi-agent coordination (returns `requestId` immediately).
-- `GET /api/orchestrate/:requestId/events` — Server-Sent Events (SSE) real-time execution stream.
-- `POST /api/agents/plan` — Plans a request using LangChain AI (or fallback).
-- `POST /api/rag/search` — Direct knowledge base semantic search with citations.
-- `GET /api/applications` — List submitted citizen applications.
-- `GET /api/services` — List simulated service registry.
-- `GET /api/schemes` — List welfare schemes.
+- `GET /api/orchestrate/{requestId}/events` — Server-Sent Events (SSE) real-time execution stream.
+- `POST /api/agents/plan` — Plans a request using the LLM planner (or deterministic fallback).
+- `POST /api/rag/search` — Knowledge base semantic search with grounded citations.
+- `POST /api/documents/**` — Document verification endpoints.
+- `POST /api/voice/**` — Local speech-to-text (`/stt`) and text-to-speech (`/tts`).
+- `GET /api/applications`, `GET /api/services`, `GET /api/schemes`, `GET /api/tools`, `GET /api/citizen` — Simulated government connector endpoints.
 
 ### Admin Observability
-- `GET /api/admin/requests` — All citizen orchestration requests.
-- `GET /api/admin/requests/:id` — Full execution trace, MCP tool calls, RAG traces, and timing.
-- `GET /api/admin/planner` — AI Planner telemetry, framework status, and model metadata.
-- `GET /api/admin/rag` — RAG Subsystem telemetry, OpenRAG health, and search metrics.
-- `GET /api/admin/dashboard` — System dashboard metrics.
-- `GET /api/admin/health` — Component and OpenRAG live health checks.
-
-
+- `GET /api/admin/**` — Aggregated citizen requests, execution traces, planner telemetry, RAG metrics, dashboard stats, and live service health checks.

@@ -1,4 +1,5 @@
-import { Link, useLocation } from "react-router-dom"
+import { Link, useLocation, useNavigate } from "react-router-dom"
+import { adminLogout } from "../services/adminApi"
 import {
   Activity,
   Workflow,
@@ -12,6 +13,7 @@ import {
   Moon,
   MessagesSquare,
   ShieldCheck,
+  LogOut,
 } from "lucide-react"
 import { useApp } from "../context/AppContext"
 import { cn } from "../utils/cn"
@@ -29,7 +31,12 @@ const LINKS = [
 
 export default function AdminNavbar() {
   const loc = useLocation()
+  const navigate = useNavigate()
   const { theme, toggleTheme } = useApp()
+  const handleLogout = async () => {
+    await adminLogout()
+    navigate("/admin/login", { replace: true })
+  }
   const isActive = (l) =>
     l.exact ? loc.pathname === l.to : loc.pathname === l.to || loc.pathname.startsWith(l.to + "/")
 
@@ -83,6 +90,16 @@ export default function AdminNavbar() {
             <MessagesSquare size={13} />
             Citizen View
           </Link>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            title="Sign out of Admin Console"
+            className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-full border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+          >
+            <LogOut size={13} />
+            Sign Out
+          </button>
 
           <button
             type="button"

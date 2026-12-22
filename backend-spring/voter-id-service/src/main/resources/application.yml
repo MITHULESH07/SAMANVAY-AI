@@ -1,0 +1,6 @@
+server:
+  port: ${VOTER_ID_SERVICE_PORT:8093}
+
+spring:
+  application:
+    name: voter-id-service

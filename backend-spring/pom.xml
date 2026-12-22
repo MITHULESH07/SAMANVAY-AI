@@ -33,6 +33,9 @@
         <module>rag-service</module>
         <module>voice-service</module>
         <module>admin-service</module>
+        <module>aadhaar-service</module>
+        <module>pan-service</module>
+        <module>voter-id-service</module>
     </modules>
 
     <dependencyManagement>

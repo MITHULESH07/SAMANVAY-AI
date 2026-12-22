@@ -1,4 +1,4 @@
-import { Link, useLocation } from "react-router-dom"
+import { Link, useLocation, useNavigate } from "react-router-dom"
 import {
   LayoutDashboard,
   FileText,
@@ -6,10 +6,12 @@ import {
   BookOpen,
   Sun,
   Moon,
-  ShieldCheck,
   Sparkles,
+  LogOut,
+  LogIn,
 } from "lucide-react"
 import { useApp } from "../context/AppContext"
+import { citizenLogout, getCitizenToken } from "../services/api"
 import { getCitizenProfile, firstNameOf } from "../utils/citizenProfile"
 import { cn } from "../utils/cn"
 
@@ -27,7 +29,13 @@ function initialsOf(profile) {
 
 export default function CitizenNavbar() {
   const loc = useLocation()
+  const navigate = useNavigate()
   const { theme, toggleTheme } = useApp()
+  const loggedIn = Boolean(getCitizenToken())
+  const handleLogout = async () => {
+    await citizenLogout()
+    navigate("/login", { replace: true })
+  }
   const isActive = (l) =>
     l.exact ? loc.pathname === l.to : loc.pathname === l.to || loc.pathname.startsWith(l.to + "/")
   const profileActive = loc.pathname === "/citizen/profile"
@@ -108,14 +116,25 @@ export default function CitizenNavbar() {
             </Link>
           )}
 
-          <Link
-            to="/admin"
-            title="Switch to Admin Console"
-            className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-full border border-slate-200 dark:border-night-border text-slate-600 dark:text-slate-300 hover:bg-violet-50 hover:text-violet-700 hover:border-violet-200 dark:hover:bg-violet-950/40 dark:hover:text-violet-300 dark:hover:border-violet-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
-          >
-            <ShieldCheck size={13} />
-            Admin
-          </Link>
+          {loggedIn ? (
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign out"
+              className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-full border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+            >
+              <LogOut size={13} />
+              Sign Out
+            </button>
+          ) : (
+            <Link
+              to="/login"
+              className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1.5 rounded-full border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
+            >
+              <LogIn size={13} />
+              Sign In
+            </Link>
+          )}
 
           <button
             type="button"

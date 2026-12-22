@@ -1,27 +1,16 @@
----
-domain: document
-service: identity_documents
-department: Unique Identification & Civil Registration
-documentType: documentation_checklist
-source: synthetic_demo
-version: 2026-demo
-language: en
-lastUpdated: 2026-03-01
----
+# Identity Documents Standard (Simulated / Demo)
 
-# Official Identity Documents & Standards (DEMO / SYNTHETIC)
+> **DISCLAIMER: DEMO / SYNTHETIC CONTENT** — Prototype documentation for Samanvay AI demonstration only.
 
-> **DISCLAIMER: DEMO / SYNTHETIC KNOWLEDGE BASE**
-> This document is part of the Samanvay AI synthetic demonstration dataset.
+## Core Supported Identity Credentials
 
-## 1. Recognized Proof of Identity (PoI)
-The following primary documents are officially recognized across all public service portals:
-1. **Aadhaar Card / Masked e-Aadhaar**: Primary biometric and demographic identity credential.
-2. **Passport**: Valid Indian passport with photo and signature.
-3. **Voter Identity Card (EPIC)**: Issued by the Election Commission of India.
-4. **PAN Card**: Valid for identity and financial records (note: does NOT serve as proof of address).
-5. **Driving License**: Smart card or Sarathi digital driving license.
+| Credential | Issuing Authority (Simulated) | Demo Identifier | MCP Server |
+| :--- | :--- | :--- | :--- |
+| **Aadhaar Card** | UIDAI (Simulated) | `XXXX-XXXX-4821` | `http://127.0.0.1:8091/mcp` |
+| **PAN Card** | Income Tax / NSDL (Simulated) | `ABCPS4821K` | `http://127.0.0.1:8092/mcp` |
+| **Voter ID (EPIC)** | Election Commission (Simulated) | `TNQ4821930` | `http://127.0.0.1:8093/mcp` |
 
-## 2. Document Submission Guidelines
-- Documents should be clear, un-cropped scanned copies in PDF or JPEG format under 2MB.
-- Masked Aadhaar (displaying only the last 4 digits) is recommended for non-statutory private submissions.
+## Acceptable Supporting Proofs
+- **Proof of Address**: Electricity/Water Utility Bill (within 3 months), Registered Rent Agreement, or Bank Passbook.
+- **Proof of Date of Birth**: Birth Certificate, School Leaving Certificate, Passport, or PAN Card.
+- **Document Masking Rule**: Aadhaar numbers are always displayed in masked format (`XXXX-XXXX-4821`).

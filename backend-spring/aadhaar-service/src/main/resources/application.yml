@@ -1,0 +1,6 @@
+server:
+  port: ${AADHAAR_SERVICE_PORT:8091}
+
+spring:
+  application:
+    name: aadhaar-service

@@ -2,7 +2,9 @@ import { BrowserRouter, Routes, Route, Navigate, useParams } from "react-router-
 import { AppProvider } from "./context/AppContext"
 import CitizenLayout from "./components/CitizenLayout"
 import AdminLayout from "./components/AdminLayout"
+import AdminLogin from "./pages/admin/AdminLogin"
 import Landing from "./pages/Landing"
+import CitizenLogin from "./pages/CitizenLogin"
 import Home from "./pages/Home"
 import Workspace from "./pages/Workspace"
 import Applications from "./pages/Applications"
@@ -32,8 +34,11 @@ export default function App(){
             <Route index element={<Landing/>}/>
           </Route>
 
-          {/* Citizen portal */}
-          <Route path="/citizen" element={<CitizenLayout />}>
+          {/* Public Citizen Login / Registration */}
+          <Route path="/login" element={<CitizenLogin/>}/>
+
+          {/* Protected Citizen portal (JWT required) */}
+          <Route path="/citizen" element={<CitizenLayout requireAuth />}>
             <Route index element={<Home/>}/>
             <Route path="profile" element={<MyProfile/>}/>
             <Route path="workspace" element={<Workspace/>}/>
@@ -42,7 +47,10 @@ export default function App(){
             <Route path="knowledge" element={<KnowledgeBase/>}/>
           </Route>
 
-          {/* Admin console */}
+          {/* Admin Login (public entry to protected Admin Console) */}
+          <Route path="/admin/login" element={<AdminLogin/>}/>
+
+          {/* Protected Admin Console */}
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<AdminDashboard/>}/>
             <Route path="requests" element={<AdminRequests/>}/>

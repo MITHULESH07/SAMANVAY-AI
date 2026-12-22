@@ -15,13 +15,19 @@ public class PlanValidatorService {
     private static final Set<String> ALLOWED_INTENTS = Set.of(
             "MULTI_SERVICE_REQUEST", "UPDATE_ADDRESS", "APPLY_CERTIFICATE",
             "CHECK_ELIGIBILITY", "TRACK_APPLICATION", "DOCUMENT_INFO",
-            "KNOWLEDGE_QUERY", "UNKNOWN"
+            "KNOWLEDGE_QUERY", "AADHAAR_SERVICE", "PAN_SERVICE",
+            "VOTER_ID_SERVICE", "ID_SERVICES_MULTI", "UNKNOWN"
     );
 
     private static final Map<String, List<String>> AGENT_TOOL_MAP = Map.of(
             "identity", List.of("verify_identity"),
             "document", List.of("get_required_documents"),
-            "government_service", List.of("update_address", "apply_income_certificate"),
+            "government_service", List.of(
+                    "update_address", "apply_income_certificate",
+                    "aadhaar_lookup", "aadhaar_apply", "aadhaar_update", "aadhaar_status",
+                    "pan_lookup", "pan_apply", "pan_update", "pan_status",
+                    "voter_lookup", "voter_apply", "voter_update", "voter_status"
+            ),
             "eligibility", List.of("check_scheme_eligibility"),
             "status", List.of("check_application_status", "aggregate_results"),
             "rag", List.of("search_knowledge")
@@ -32,6 +38,18 @@ public class PlanValidatorService {
         put("get_required_documents", "get_required_documents");
         put("update_address", "update_address");
         put("apply_income_certificate", "apply_income_certificate");
+        put("aadhaar_lookup", "aadhaar_lookup");
+        put("aadhaar_apply", "aadhaar_apply");
+        put("aadhaar_update", "aadhaar_update");
+        put("aadhaar_status", "aadhaar_status");
+        put("pan_lookup", "pan_lookup");
+        put("pan_apply", "pan_apply");
+        put("pan_update", "pan_update");
+        put("pan_status", "pan_status");
+        put("voter_lookup", "voter_lookup");
+        put("voter_apply", "voter_apply");
+        put("voter_update", "voter_update");
+        put("voter_status", "voter_status");
         put("check_scheme_eligibility", "get_scheme_eligibility");
         put("check_application_status", "check_application_status");
         put("search_knowledge", "search_knowledge");

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { getAdminHealth, getAdminDashboard } from "../../services/api"
+import { getAdminHealth, getAdminDashboard } from "../../services/adminApi"
 import { RotateCcw, HeartPulse } from "lucide-react"
 import Button from "../../components/ui/Button"
 import Badge from "../../components/ui/Badge"

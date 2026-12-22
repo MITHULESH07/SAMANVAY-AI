@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { getAdminTools } from "../../services/api"
+import { getAdminTools } from "../../services/adminApi"
 import { Search, Wrench } from "lucide-react"
 import Badge from "../../components/ui/Badge"
 import { CardSkeleton } from "../../components/ui/Skeleton"

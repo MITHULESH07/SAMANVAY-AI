@@ -24,7 +24,23 @@ public class LlmClientService {
             1. AGENTS, ACTIONS AND TOOLS (closed world — use ONLY these, never invent new ones):
                - "identity": verifies citizen identity. ONLY action: "verify_identity" (tool: "verify_identity").
                - "document": identifies required document checklists. ONLY action: "get_required_documents" (tool: "get_required_documents", input: { service: "income_certificate" | "address_update" }).
-               - "government_service": submits address updates and certificate applications. ONLY actions: "update_address" (tool: "update_address") and "apply_income_certificate" (tool: "apply_income_certificate").
+               - "government_service": submits government service actions and calls external MCP servers (Aadhaar, PAN, Voter ID).
+                 Core actions: "update_address" (tool: "update_address"), "apply_income_certificate" (tool: "apply_income_certificate").
+                 Aadhaar MCP Server actions (apply/update REQUIRE user approval before execution):
+                   * "aadhaar_lookup" (tool: "aadhaar_lookup", input: { citizenId })
+                   * "aadhaar_apply" (tool: "aadhaar_apply", input: { citizenId, name, dob, address, city, mobile })
+                   * "aadhaar_update" (tool: "aadhaar_update", input: { citizenId, address, city, state, pincode, mobile, email, name })
+                   * "aadhaar_status" (tool: "aadhaar_status", input: { applicationId })
+                 PAN MCP Server actions (apply/update REQUIRE user approval before execution):
+                   * "pan_lookup" (tool: "pan_lookup", input: { citizenId })
+                   * "pan_apply" (tool: "pan_apply", input: { citizenId, name, dob, address, city, mobile })
+                   * "pan_update" (tool: "pan_update", input: { citizenId, name, dob, address, city, state, pincode, mobile, email })
+                   * "pan_status" (tool: "pan_status", input: { applicationId })
+                 Voter ID (EPIC) MCP Server actions (apply/update REQUIRE user approval before execution):
+                   * "voter_lookup" (tool: "voter_lookup", input: { citizenId })
+                   * "voter_apply" (tool: "voter_apply", input: { citizenId, name, dob, constituency, address, city, mobile })
+                   * "voter_update" (tool: "voter_update", input: { citizenId, name, constituency, address, city, state, pincode, mobile })
+                   * "voter_status" (tool: "voter_status", input: { applicationId })
                - "eligibility": checks matching welfare schemes. ONLY action: "check_scheme_eligibility" (tool: "get_scheme_eligibility").
                - "rag": knowledge & guidelines retrieval. ONLY action: "search_knowledge" (tool: "search_knowledge", input: { query: "<citizen question>" }).
                - "status": checks application status or aggregates results. ONLY actions: "check_application_status" (tool: "check_application_status", input: { applicationId: "SAM-..." }) and "aggregate_results" (tool: null, internal step).
@@ -58,7 +74,7 @@ public class LlmClientService {
                - Independent tasks must NOT unnecessarily depend on each other — keep dependsOn minimal.
 
             4. ALLOWED INTENTS:
-               - "MULTI_SERVICE_REQUEST", "UPDATE_ADDRESS", "APPLY_CERTIFICATE", "CHECK_ELIGIBILITY", "TRACK_APPLICATION", "DOCUMENT_INFO", "KNOWLEDGE_QUERY", "UNKNOWN"
+               - "MULTI_SERVICE_REQUEST", "UPDATE_ADDRESS", "APPLY_CERTIFICATE", "CHECK_ELIGIBILITY", "TRACK_APPLICATION", "DOCUMENT_INFO", "KNOWLEDGE_QUERY", "AADHAAR_SERVICE", "PAN_SERVICE", "VOTER_ID_SERVICE", "ID_SERVICES_MULTI", "UNKNOWN"
 
             5. PROHIBITIONS:
                - NEVER invent agent names, tool names, actions, services, or departments.
@@ -87,6 +103,10 @@ public class LlmClientService {
                 defaultBaseUrl = "https://api.groq.com/openai/v1";
                 defaultModel = "llama-3.3-70b-versatile";
             }
+            case "gemini" -> {
+                defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
+                defaultModel = "gemini-2.5-flash";
+            }
             case "ollama" -> {
                 defaultBaseUrl = "http://127.0.0.1:11434/v1";
                 defaultModel = "gemma4:latest";
@@ -97,6 +117,8 @@ public class LlmClientService {
         String model = envOr("LLM_MODEL", defaultModel);
         String apiKey = firstNonEmpty(
                 System.getenv("LLM_API_KEY"),
+                System.getenv("GEMINI_API_KEY"),
+                System.getenv("GOOGLE_API_KEY"),
                 System.getenv("OPENROUTER_API_KEY"),
                 System.getenv("OPENAI_API_KEY"),
                 System.getenv("GROQ_API_KEY")

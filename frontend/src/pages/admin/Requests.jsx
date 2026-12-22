@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { getAdminRequests } from "../../services/api"
+import { getAdminRequests } from "../../services/adminApi"
 import { Search, RotateCcw, Workflow, ArrowRight } from "lucide-react"
 import Button from "../../components/ui/Button"
 import Badge from "../../components/ui/Badge"

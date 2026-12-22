@@ -44,15 +44,78 @@ public class ApprovalService {
 
     private final RequestHistoryStore historyStore;
     private final OrchestrationEventBus eventBus;
+    private final ExternalMcpClientService mcpClient;
     private final RestClient govClient;
 
     public ApprovalService(
             RequestHistoryStore historyStore,
             OrchestrationEventBus eventBus,
+            ExternalMcpClientService mcpClient,
             @Value("${samanvay.gov-connector-url:http://127.0.0.1:8082}") String govUrl) {
         this.historyStore = historyStore;
         this.eventBus = eventBus;
+        this.mcpClient = mcpClient;
         this.govClient = RestClient.builder().baseUrl(govUrl).build();
+    }
+
+    public Map<String, Object> buildPendingMcpPlan(CitizenProfile activeCitizen,
+                                                   List<Map<String, Object>> pendingMcpActions,
+                                                   Map<String, Object> pendingIncome,
+                                                   Map<String, List<String>> requiredDocuments,
+                                                   List<?> eligibleSchemes,
+                                                   String query,
+                                                   String city) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("name", nonEmpty(activeCitizen.getName(), ""));
+        details.put("dateOfBirth", nonEmpty(activeCitizen.getDob(), ""));
+        details.put("address", nonEmpty(activeCitizen.getAddress(), ""));
+        details.put("city", nonEmpty(activeCitizen.getCity(), city));
+        details.put("state", nonEmpty(activeCitizen.getState(), ""));
+        details.put("pinCode", nonEmpty(activeCitizen.getPincode(), ""));
+        details.put("mobile", nonEmpty(activeCitizen.getMobile(), ""));
+        details.put("citizenId", nonEmpty(activeCitizen.getId(), ""));
+
+        List<String> services = pendingMcpActions.stream()
+                .map(a -> String.valueOf(a.getOrDefault("serverName", a.get("tool"))))
+                .distinct()
+                .toList();
+
+        Map<String, Object> pending = new LinkedHashMap<>();
+        pending.put("type", "EXTERNAL_MCP_PLAN");
+        pending.put("action", "execute_mcp_actions");
+        pending.put("service", String.join(", ", services));
+        pending.put("department", "External ID MCP Servers (Aadhaar / PAN / Voter ID)");
+        pending.put("details", details);
+        pending.put("pendingActions", new ArrayList<>(pendingMcpActions));
+        if (pendingIncome != null) pending.put("pendingIncome", pendingIncome);
+        pending.put("requiredDocuments", requiredDocuments != null ? requiredDocuments.getOrDefault("income", List.of()) : List.of());
+        pending.put("query", query);
+        pending.put("preparedAt", IdGenerator.nowIso());
+        return pending;
+    }
+
+    public Map<String, Object> rejectRequest(String requestId) {
+        Map<String, Object> record = historyStore.getById(requestId);
+        if (record == null) {
+            throw new ApprovalException("REQUEST_NOT_FOUND", "Request not found.", HttpStatus.NOT_FOUND.value());
+        }
+        String status = String.valueOf(record.get("status"));
+        if (!"READY_FOR_REVIEW".equals(status)) {
+            throw new ApprovalException("INVALID_APPROVAL_STATE",
+                    "Request cannot be rejected from status \"" + status + "\".",
+                    HttpStatus.CONFLICT.value());
+        }
+        String rejectedAt = IdGenerator.nowIso();
+        record.put("status", "REJECTED");
+        record.put("rejectedAt", rejectedAt);
+        historyStore.addRequest(record);
+        eventBus.emitEvent(requestId, Map.of(
+                "type", "application_rejected",
+                "requestId", requestId,
+                "status", "REJECTED",
+                "timestamp", rejectedAt
+        ));
+        return Map.of("requestId", requestId, "status", "REJECTED", "rejectedAt", rejectedAt);
     }
 
     public Map<String, Object> buildPendingApplication(CitizenProfile activeCitizen, Map<String, List<String>> requiredDocuments,
@@ -134,6 +197,10 @@ public class ApprovalService {
         ));
 
         try {
+            if ("EXTERNAL_MCP_PLAN".equals(appType) && pending.get("pendingActions") instanceof List<?> actionsList) {
+                return executeApprovedMcpActions(requestId, record, pending, (List<Map<String, Object>>) actionsList, approvedAt);
+            }
+
             Map<String, Object> details = (Map<String, Object>) pending.get("details");
             List<String> docs = (List<String>) pending.getOrDefault("requiredDocuments", List.of());
 
@@ -223,6 +290,103 @@ public class ApprovalService {
             recordFailureState(requestId, record, appType, msg);
             throw new ApprovalException("SUBMISSION_FAILED", msg, 500);
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> executeApprovedMcpActions(String requestId,
+                                                          Map<String, Object> record,
+                                                          Map<String, Object> pending,
+                                                          List<Map<String, Object>> actions,
+                                                          String approvedAt) {
+        List<Map<String, Object>> executed = new ArrayList<>();
+        List<Map<String, Object>> toolCallRecords = new ArrayList<>();
+        List<Map<String, Object>> createdApps = new ArrayList<>();
+
+        for (Map<String, Object> act : actions) {
+            String tool = String.valueOf(act.get("tool"));
+            String serverName = String.valueOf(act.getOrDefault("serverName", mcpClient.serverNameForTool(tool)));
+            Map<String, Object> args = act.get("arguments") instanceof Map<?, ?> m
+                    ? new LinkedHashMap<>((Map<String, Object>) m) : new LinkedHashMap<>();
+
+            eventBus.emitEvent(requestId, Map.of(
+                    "type", "tool_started", "tool", tool, "agent", "Government Service Agent",
+                    "connector", serverName, "status", "RUNNING"
+            ));
+
+            Map<String, Object> res = mcpClient.callTool(tool, args);
+            boolean ok = Boolean.TRUE.equals(res.get("success"));
+            eventBus.emitEvent(requestId, Map.of(
+                    "type", ok ? "tool_completed" : "tool_failed",
+                    "tool", tool, "agent", "Government Service Agent",
+                    "connector", serverName,
+                    "toolCallId", String.valueOf(res.getOrDefault("toolCallId", "")),
+                    "status", ok ? "COMPLETED" : "FAILED",
+                    "durationMs", res.getOrDefault("durationMs", 0)
+            ));
+
+            toolCallRecords.add(Map.of(
+                    "toolCallId", String.valueOf(res.getOrDefault("toolCallId", "")),
+                    "tool", tool,
+                    "agent", "Government Service Agent",
+                    "connector", serverName,
+                    "status", ok ? "COMPLETED" : "FAILED",
+                    "durationMs", res.getOrDefault("durationMs", 0),
+                    "timestamp", String.valueOf(res.getOrDefault("timestamp", IdGenerator.nowIso()))
+            ));
+
+            if (!ok) {
+                Map<String, Object> err = (Map<String, Object>) res.getOrDefault("error", Map.of());
+                throw new ApprovalException(
+                        String.valueOf(err.getOrDefault("code", "MCP_SUBMISSION_FAILED")),
+                        serverName + " " + tool + " failed: " + err.getOrDefault("message", "Unknown error"),
+                        502
+                );
+            }
+
+            Map<String, Object> inner = (Map<String, Object>) res.getOrDefault("result", Map.of());
+            String appId = String.valueOf(inner.getOrDefault("applicationId", IdGenerator.genToolCallId()));
+            String svcName = String.valueOf(inner.getOrDefault("service", serverName));
+            String appStatus = String.valueOf(inner.getOrDefault("status", "SUBMITTED"));
+            executed.add(inner);
+            createdApps.add(Map.of("id", appId, "service", svcName, "status", appStatus, "tool", tool));
+        }
+
+        String submittedAt = IdGenerator.nowIso();
+        Map<String, Object> submittedApplication = new LinkedHashMap<>();
+        submittedApplication.put("id", createdApps.isEmpty() ? requestId : createdApps.get(0).get("id"));
+        submittedApplication.put("type", "EXTERNAL_MCP_PLAN");
+        submittedApplication.put("service", pending.get("service"));
+        submittedApplication.put("status", "Submitted");
+        submittedApplication.put("results", executed);
+        submittedApplication.put("applications", createdApps);
+        submittedApplication.put("approvedAt", approvedAt);
+        submittedApplication.put("submittedAt", submittedAt);
+
+        record.put("status", "SUBMITTED");
+        record.put("submittedApplication", submittedApplication);
+        if (record.get("toolCalls") instanceof List<?> existingCalls) {
+            List<Map<String, Object>> merged = new ArrayList<>((List<Map<String, Object>>) existingCalls);
+            merged.addAll(toolCallRecords);
+            record.put("toolCalls", merged);
+        }
+        if (record.get("applications") instanceof List<?> existingApps) {
+            List<Map<String, Object>> mergedApps = new ArrayList<>((List<Map<String, Object>>) existingApps);
+            mergedApps.addAll(createdApps);
+            record.put("applications", mergedApps);
+        }
+        historyStore.addRequest(record);
+
+        eventBus.emitEvent(requestId, Map.of(
+                "type", "application_submitted",
+                "requestId", requestId,
+                "applicationId", submittedApplication.get("id"),
+                "applicationType", "EXTERNAL_MCP_PLAN",
+                "status", "SUBMITTED",
+                "application", submittedApplication,
+                "timestamp", submittedAt
+        ));
+
+        return Map.of("alreadySubmitted", false, "application", submittedApplication, "results", executed);
     }
 
     private void recordFailureState(String requestId, Map<String, Object> record, String appType, String message) {

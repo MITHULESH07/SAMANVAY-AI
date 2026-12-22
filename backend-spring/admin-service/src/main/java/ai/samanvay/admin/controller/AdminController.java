@@ -70,6 +70,21 @@ public class AdminController {
         return orchestratorClient.get().uri("/internal/requests").retrieve().body(List.class);
     }
 
+    @GetMapping("/api/admin/profiles")
+    public Object getAllUserProfiles() {
+        return orchestratorClient.get().uri("/internal/profiles").retrieve().body(List.class);
+    }
+
+    @GetMapping("/api/admin/states")
+    public Object getAllWorkingStates() {
+        return orchestratorClient.get().uri("/internal/states").retrieve().body(List.class);
+    }
+
+    @GetMapping("/api/admin/db-stats")
+    public Object getDatabaseStats() {
+        return orchestratorClient.get().uri("/internal/db/stats").retrieve().body(Map.class);
+    }
+
     @GetMapping("/api/admin/requests/{id}")
     public ResponseEntity<?> getRequestById(@PathVariable String id) {
         try {

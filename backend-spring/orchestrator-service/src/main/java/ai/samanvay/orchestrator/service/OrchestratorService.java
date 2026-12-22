@@ -5,6 +5,7 @@ import ai.samanvay.common.model.PlanModels;
 import ai.samanvay.common.util.IdGenerator;
 import ai.samanvay.orchestrator.ai.AiPlannerService;
 import ai.samanvay.orchestrator.data.RequestHistoryStore;
+import ai.samanvay.orchestrator.data.SamanvayDatabaseService;
 import ai.samanvay.orchestrator.events.OrchestrationEventBus;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
@@ -34,22 +35,28 @@ public class OrchestratorService {
 
     private final AiPlannerService aiPlanner;
     private final ApprovalService approvalService;
+    private final ExternalMcpClientService mcpClient;
     private final OrchestrationEventBus eventBus;
     private final RequestHistoryStore historyStore;
+    private final SamanvayDatabaseService databaseService;
     private final RestClient govClient;
     private final RestClient ragClient;
 
     public OrchestratorService(
             AiPlannerService aiPlanner,
             ApprovalService approvalService,
+            ExternalMcpClientService mcpClient,
             OrchestrationEventBus eventBus,
             RequestHistoryStore historyStore,
+            SamanvayDatabaseService databaseService,
             @Value("${samanvay.gov-connector-url:http://127.0.0.1:8082}") String govUrl,
             @Value("${samanvay.rag-service-url:http://127.0.0.1:8084}") String ragUrl) {
         this.aiPlanner = aiPlanner;
         this.approvalService = approvalService;
+        this.mcpClient = mcpClient;
         this.eventBus = eventBus;
         this.historyStore = historyStore;
+        this.databaseService = databaseService;
         this.govClient = RestClient.builder().baseUrl(govUrl).build();
         this.ragClient = RestClient.builder().baseUrl(ragUrl).build();
     }
@@ -64,6 +71,9 @@ public class OrchestratorService {
     public Map<String, Object> orchestrate(String query, String providedRequestId, Map<String, Object> citizenOverride) {
         String requestId = (providedRequestId != null && !providedRequestId.isBlank()) ? providedRequestId : IdGenerator.genRequestId();
         CitizenProfile activeCitizen = CitizenProfile.resolveActiveCitizen(citizenOverride);
+        try {
+            databaseService.saveProfile(activeCitizen);
+        } catch (Exception ignored) {}
         long orchStart = System.currentTimeMillis();
         String timestamp = IdGenerator.nowIso();
 
@@ -77,6 +87,7 @@ public class OrchestratorService {
         Map<String, Object> initialRecord = new LinkedHashMap<>();
         initialRecord.put("requestId", requestId);
         initialRecord.put("status", "RUNNING");
+        initialRecord.put("citizen", activeCitizen);
         initialRecord.put("request", Map.of("text", query));
         initialRecord.put("timestamp", timestamp);
         initialRecord.put("tasks", List.of());
@@ -128,10 +139,13 @@ public class OrchestratorService {
             state.log("Execution order: " + String.join(" -> ", executionOrder));
             state.log("Orchestration completed");
 
-            boolean awaitingApproval = state.pendingIncome != null;
-            Map<String, Object> pendingApplication = awaitingApproval
-                    ? approvalService.buildPendingApplication(activeCitizen, state.requiredDocuments, state.eligibleSchemes, query, city)
-                    : null;
+            boolean awaitingApproval = state.pendingIncome != null || !state.pendingMcpActions.isEmpty();
+            Map<String, Object> pendingApplication = null;
+            if (!state.pendingMcpActions.isEmpty()) {
+                pendingApplication = approvalService.buildPendingMcpPlan(activeCitizen, state.pendingMcpActions, state.pendingIncome, state.requiredDocuments, state.eligibleSchemes, query, city);
+            } else if (state.pendingIncome != null) {
+                pendingApplication = approvalService.buildPendingApplication(activeCitizen, state.requiredDocuments, state.eligibleSchemes, query, city);
+            }
 
             String status = awaitingApproval ? "READY_FOR_REVIEW"
                     : state.failed.isEmpty() ? "COMPLETED"
@@ -496,6 +510,80 @@ public class OrchestratorService {
             return AttemptOutcome.ok(Map.of("deferred", true, "deferredReason", "AWAITING_CITIZEN_APPROVAL"));
         }
 
+        if ("government_service".equals(agent) && mcpClient.isExternalIdTool(action)) {
+            Map<String, Object> args = new LinkedHashMap<>();
+            args.put("citizenId", citizenId);
+            if (state.activeCitizen.getName() != null) args.put("name", state.activeCitizen.getName());
+            if (state.activeCitizen.getDob() != null) args.put("dob", state.activeCitizen.getDob());
+            if (state.activeCitizen.getAddress() != null && !state.activeCitizen.getAddress().isBlank()) args.put("address", state.activeCitizen.getAddress());
+            if (state.city != null && !state.city.isBlank()) args.put("city", state.city);
+            if (state.activeCitizen.getState() != null) args.put("state", state.activeCitizen.getState());
+            if (state.activeCitizen.getPincode() != null) args.put("pincode", state.activeCitizen.getPincode());
+            if (state.activeCitizen.getMobile() != null) args.put("mobile", state.activeCitizen.getMobile());
+            if (state.activeCitizen.getEmail() != null) args.put("email", state.activeCitizen.getEmail());
+            if (task.getInput() != null) {
+                task.getInput().forEach((k, v) -> {
+                    if (v != null && !String.valueOf(v).isBlank()) args.put(k, v);
+                });
+            }
+
+            if (mcpClient.isMutatingTool(action)) {
+                String serverName = mcpClient.serverNameForTool(action);
+                String serverKey = mcpClient.serverKeyForTool(action);
+                task.setDeferred(true);
+                Map<String, Object> planned = new LinkedHashMap<>();
+                planned.put("taskId", task.getId());
+                planned.put("server", serverKey);
+                planned.put("serverName", serverName);
+                planned.put("tool", action);
+                planned.put("action", action);
+                planned.put("description", task.getDescription());
+                planned.put("arguments", args);
+                state.pendingMcpActions.add(planned);
+                state.log(serverName + " → " + action + " staged for approval (NOT executed yet)");
+                return AttemptOutcome.ok(Map.of(
+                        "deferred", true,
+                        "deferredReason", "AWAITING_CITIZEN_APPROVAL",
+                        "mcpServer", serverName,
+                        "tool", action
+                ));
+            }
+
+            // Read-only MCP tool call (lookup / status)
+            String serverName = mcpClient.serverNameForTool(action);
+            state.log("MCP Client → " + serverName + " → " + action);
+            eventBus.emitEvent(state.requestId, Map.of(
+                    "type", "tool_started", "tool", action, "agent", agentLabel, "connector", serverName, "status", "RUNNING"
+            ));
+            Map<String, Object> r = mcpClient.callTool(action, args);
+            boolean ok = Boolean.TRUE.equals(r.get("success"));
+            eventBus.emitEvent(state.requestId, Map.of(
+                    "type", ok ? "tool_completed" : "tool_failed",
+                    "tool", action, "agent", agentLabel,
+                    "connector", serverName,
+                    "toolCallId", String.valueOf(r.getOrDefault("toolCallId", "")),
+                    "status", ok ? "COMPLETED" : "FAILED",
+                    "durationMs", r.getOrDefault("durationMs", 0)
+            ));
+            state.toolCalls.add(Map.of(
+                    "toolCallId", String.valueOf(r.getOrDefault("toolCallId", "")),
+                    "tool", action,
+                    "agent", agentLabel,
+                    "connector", serverName,
+                    "status", ok ? "COMPLETED" : "FAILED",
+                    "durationMs", r.getOrDefault("durationMs", 0),
+                    "timestamp", String.valueOf(r.getOrDefault("timestamp", IdGenerator.nowIso()))
+            ));
+            if (ok) {
+                Map<String, Object> inner = (Map<String, Object>) r.getOrDefault("result", Map.of());
+                state.log(serverName + " " + action + " succeeded");
+                return AttemptOutcome.ok(Map.of("mcpResult", inner, "mcpServer", serverName));
+            }
+            Map<String, Object> err = (Map<String, Object>) r.getOrDefault("error", Map.of());
+            return AttemptOutcome.fail(action, String.valueOf(err.getOrDefault("code", "MCP_CALL_FAILED")),
+                    String.valueOf(err.getOrDefault("message", "MCP call failed")));
+        }
+
         if ("eligibility".equals(agent) && "check_scheme_eligibility".equals(action)) {
             state.log("Eligibility Agent → get_scheme_eligibility via MCP → WelfareConnector");
             Map<String, Object> r = executeGovMcpTool("get_scheme_eligibility", Map.of("citizenId", citizenId), state, "eligibility");
@@ -633,6 +721,9 @@ public class OrchestratorService {
         List<String> lines = new ArrayList<>();
         lines.add("Your request has been coordinated successfully.");
         lines.add("");
+        if (!state.pendingMcpActions.isEmpty()) {
+            lines.add("⏸ " + state.pendingMcpActions.size() + " external ID service action(s) planned and awaiting your approval before execution.");
+        }
         if (state.identityOk) lines.add("✓ Your identity was verified.");
         for (Map<String, Object> a : state.applications) {
             lines.add("✓ " + a.get("service") + " application submitted (ID: " + a.get("id") + ", Status: " + a.get("status") + ").");
@@ -696,6 +787,7 @@ public class OrchestratorService {
         Map<String, Object> knowledgeResponse = null;
         boolean identityOk = false;
         Map<String, Object> pendingIncome = null;
+        final List<Map<String, Object>> pendingMcpActions = new ArrayList<>();
 
         ExecutionState(String requestId, String query, String city, String planId, CitizenProfile activeCitizen) {
             this.requestId = requestId;

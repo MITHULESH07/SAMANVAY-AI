@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
-import { getAdminDashboard, getAdminRequests, getAdminPlanner, getAdminRag } from "../../services/api"
+import { getAdminDashboard, getAdminRequests, getAdminPlanner, getAdminRag } from "../../services/adminApi"
 import {
   Cpu,
   ShieldCheck,

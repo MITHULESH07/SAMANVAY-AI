@@ -3,35 +3,33 @@ package ai.samanvay.orchestrator.data;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
-import java.util.concurrent.CopyOnWriteArrayList;
 
+/**
+ * DB-backed store for all orchestration requests and user working states.
+ */
 @Component
 public class RequestHistoryStore {
 
-    private final CopyOnWriteArrayList<Map<String, Object>> requests = new CopyOnWriteArrayList<>();
+    private final SamanvayDatabaseService db;
+
+    public RequestHistoryStore(SamanvayDatabaseService db) {
+        this.db = db;
+    }
 
     public synchronized Map<String, Object> addRequest(Map<String, Object> record) {
         if (record == null || record.get("requestId") == null) return record;
         String reqId = String.valueOf(record.get("requestId"));
-        for (int i = 0; i < requests.size(); i++) {
-            if (reqId.equals(requests.get(i).get("requestId"))) {
-                Map<String, Object> merged = new LinkedHashMap<>(requests.get(i));
-                merged.putAll(record);
-                requests.set(i, merged);
-                return merged;
-            }
-        }
-        requests.add(0, new LinkedHashMap<>(record));
-        while (requests.size() > 50) {
-            requests.remove(requests.size() - 1);
-        }
-        return record;
+        Map<String, Object> existing = db.getWorkflowStateById(reqId);
+        Map<String, Object> merged = existing != null ? new LinkedHashMap<>(existing) : new LinkedHashMap<>();
+        merged.putAll(record);
+        db.saveWorkflowState(merged);
+        return merged;
     }
 
     @SuppressWarnings("unchecked")
     public List<Map<String, Object>> getSummaries() {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (Map<String, Object> r : requests) {
+        for (Map<String, Object> r : db.loadAllWorkflowStates(200)) {
             Map<String, Object> reqObj = r.get("request") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
             Map<String, Object> planObj = r.get("plan") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
             List<Map<String, Object>> apps = r.get("applications") instanceof List<?> l ? (List<Map<String, Object>>) l : List.of();
@@ -64,13 +62,10 @@ public class RequestHistoryStore {
     }
 
     public List<Map<String, Object>> getAllFull() {
-        return new ArrayList<>(requests);
+        return db.loadAllWorkflowStates(200);
     }
 
     public Map<String, Object> getById(String requestId) {
-        return requests.stream()
-                .filter(r -> Objects.equals(requestId, r.get("requestId")))
-                .findFirst()
-                .orElse(null);
+        return db.getWorkflowStateById(requestId);
     }
 }

@@ -1,0 +1,6 @@
+server:
+  port: ${PAN_SERVICE_PORT:8092}
+
+spring:
+  application:
+    name: pan-service

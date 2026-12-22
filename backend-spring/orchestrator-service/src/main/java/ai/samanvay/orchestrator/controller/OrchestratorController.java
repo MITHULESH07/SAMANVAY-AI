@@ -8,6 +8,7 @@ import ai.samanvay.orchestrator.ai.PlannerEvaluationService;
 import ai.samanvay.orchestrator.data.RequestHistoryStore;
 import ai.samanvay.orchestrator.events.OrchestrationEventBus;
 import ai.samanvay.orchestrator.service.ApprovalService;
+import ai.samanvay.orchestrator.service.ExternalMcpClientService;
 import ai.samanvay.orchestrator.service.OrchestratorService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -25,6 +26,7 @@ public class OrchestratorController {
 
     private final OrchestratorService orchestratorService;
     private final ApprovalService approvalService;
+    private final ExternalMcpClientService mcpClientService;
     private final AiPlannerService aiPlannerService;
     private final PlannerEvaluationService evaluationService;
     private final LlmClientService llmClientService;
@@ -34,6 +36,7 @@ public class OrchestratorController {
     public OrchestratorController(
             OrchestratorService orchestratorService,
             ApprovalService approvalService,
+            ExternalMcpClientService mcpClientService,
             AiPlannerService aiPlannerService,
             PlannerEvaluationService evaluationService,
             LlmClientService llmClientService,
@@ -41,6 +44,7 @@ public class OrchestratorController {
             RequestHistoryStore historyStore) {
         this.orchestratorService = orchestratorService;
         this.approvalService = approvalService;
+        this.mcpClientService = mcpClientService;
         this.aiPlannerService = aiPlannerService;
         this.evaluationService = evaluationService;
         this.llmClientService = llmClientService;
@@ -105,6 +109,26 @@ public class OrchestratorController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("success", false, "error", Map.of("code", "APPROVAL_FAILED", "message", e.getMessage() != null ? e.getMessage() : "Approval failed")));
         }
+    }
+
+    @PostMapping("/api/orchestrate/{requestId}/reject")
+    public ResponseEntity<?> reject(@PathVariable String requestId) {
+        try {
+            Map<String, Object> res = approvalService.rejectRequest(requestId);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("success", true);
+            out.putAll(res);
+            return ResponseEntity.ok(out);
+        } catch (ApprovalService.ApprovalException ae) {
+            return ResponseEntity.status(ae.getStatusCode())
+                    .body(Map.of("success", false, "error", Map.of("code", ae.getCode(), "message", ae.getMessage())));
+        }
+    }
+
+    @GetMapping("/api/mcp/servers")
+    public Map<String, Object> listMcpServers() {
+        List<Map<String, Object>> servers = mcpClientService.listAllServersAndTools();
+        return Map.of("success", true, "servers", servers);
     }
 
     @PostMapping("/api/agents/plan")

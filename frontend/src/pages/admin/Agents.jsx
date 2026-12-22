@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { getAdminAgents } from "../../services/api"
+import { getAdminAgents } from "../../services/adminApi"
 import { Bot, Wrench, CheckCircle2, Clock } from "lucide-react"
 import Badge from "../../components/ui/Badge"
 import { CardSkeleton } from "../../components/ui/Skeleton"

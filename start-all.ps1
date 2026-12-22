@@ -21,6 +21,29 @@ $springRoot = Join-Path $root "backend-spring"
 $frontendRoot = Join-Path $root "frontend"
 $logDir = Join-Path $root "logs"
 
+# Load environment variables from backend-spring\.env (if present)
+$envFile = Join-Path $springRoot ".env"
+if (Test-Path $envFile) {
+    Get-Content $envFile | ForEach-Object {
+        $line = $_.Trim()
+        if (-not $line -or $line.StartsWith("#")) { return }
+        $idx = $line.IndexOf("=")
+        if ($idx -lt 1) { return }
+        $key = $line.Substring(0, $idx).Trim()
+        $val = $line.Substring($idx + 1)
+        # Strip inline comments only when outside quotes
+        if (-not ($val.TrimStart().StartsWith('"') -or $val.TrimStart().StartsWith("'"))) {
+            $hashIdx = $val.IndexOf("#")
+            if ($hashIdx -ge 0) { $val = $val.Substring(0, $hashIdx) }
+        }
+        $val = $val.Trim().Trim('"').Trim("'")
+        if ($key -and $val -ne "") {
+            [System.Environment]::SetEnvironmentVariable($key, $val, "Process")
+        }
+    }
+    Write-Host "Loaded environment variables from backend-spring\.env" -ForegroundColor DarkGray
+}
+
 if (-not (Test-Path $logDir)) {
     New-Item -ItemType Directory -Path $logDir | Out-Null
 }
@@ -47,6 +70,9 @@ function Test-PortOpen {
 }
 
 $services = @(
+    @{ Name = "aadhaar-service";       Port = 8091; Jar = (Join-Path $springRoot "aadhaar-service\target\aadhaar-service-1.0.0.jar") },
+    @{ Name = "pan-service";           Port = 8092; Jar = (Join-Path $springRoot "pan-service\target\pan-service-1.0.0.jar") },
+    @{ Name = "voter-id-service";      Port = 8093; Jar = (Join-Path $springRoot "voter-id-service\target\voter-id-service-1.0.0.jar") },
     @{ Name = "gov-connector-service"; Port = 8082; Jar = (Join-Path $springRoot "gov-connector-service\target\gov-connector-service-1.0.0.jar") },
     @{ Name = "document-service";      Port = 8083; Jar = (Join-Path $springRoot "document-service\target\document-service-1.0.0.jar") },
     @{ Name = "rag-service";           Port = 8084; Jar = (Join-Path $springRoot "rag-service\target\rag-service-1.0.0.jar") },
@@ -83,7 +109,7 @@ $skipped = @()
 try {
     # 1. Optional Python local voice server (port 8001)
     if (-not $NoVoice) {
-        $voicePython = Join-Path $root "backend\voice\.venv\Scripts\python.exe"
+        $voicePython = Join-Path $springRoot "voice\.venv\Scripts\python.exe"
         $voiceScript = Join-Path $springRoot "voice\voice_server.py"
         if ((Test-Path $voicePython) -and (Test-Path $voiceScript)) {
             if (Test-PortOpen 8001) {

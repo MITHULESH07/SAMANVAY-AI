@@ -24,11 +24,11 @@ public class VoiceProxyService {
 
     public VoiceProxyService(
             @Value("${samanvay.voice-url:http://127.0.0.1:8001}") String voiceUrl,
-            @Value("${samanvay.voice-dir:../backend/voice}") String voiceDirStr) {
+            @Value("${samanvay.voice-dir:../voice}") String voiceDirStr) {
         this.voiceUrl = voiceUrl.replaceAll("/+$", "");
         Path p = Paths.get(voiceDirStr).toAbsolutePath().normalize();
         if (!Files.exists(p)) {
-            Path alt = Paths.get("backend/voice").toAbsolutePath().normalize();
+            Path alt = Paths.get("voice").toAbsolutePath().normalize();
             if (Files.exists(alt)) p = alt;
         }
         this.voiceDir = p;
@@ -59,7 +59,7 @@ public class VoiceProxyService {
         Path pythonExe = findVoicePython();
         Path script = voiceDir.resolve("voice_server.py");
         if (pythonExe == null || !Files.exists(script)) {
-            throw new IllegalStateException("Local voice service is not running and backend/voice/.venv was not found.");
+            throw new IllegalStateException("Local voice service is not running and voice/.venv was not found.");
         }
 
         try {

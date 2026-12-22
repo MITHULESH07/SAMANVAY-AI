@@ -9,56 +9,91 @@ public final class SyntheticFixtures {
     public static final Map<String, String> SYNTHETIC_TEMPLATES = new LinkedHashMap<>();
 
     static {
-        SYNTHETIC_TEMPLATES.put("INCOME_CERTIFICATE_VALID", """
-                INCOME CERTIFICATE
-                Government of Demo State
-                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT
+        SYNTHETIC_TEMPLATES.put("AADHAAR_CARD_VALID", """
+                UNIQUE IDENTIFICATION AUTHORITY (SIMULATED DEMO)
+                Aadhaar Card — Government of Demo State
+                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT (DEMO ONLY)
 
-                Certificate Number: INC-2026-10021
-                Name: Aarav Sharma
+                Aadhaar Number: XXXX-XXXX-4821
+                Full Name: Aarav Sharma
                 Citizen ID: CIT-2026-8841
-                Address: Chennai, Tamil Nadu
-                Annual Income: ₹250000
-                Issue Date: 2026-08-10
-                Valid Until: 2027-08-10
-                Issuing Authority: Revenue Department, Demo District""");
+                Date of Birth: 1995-06-14
+                Gender: Male
+                Address: 14 Marina Road, Mylapore, Chennai, Tamil Nadu
+                Pincode: 600028
+                Mobile: +91-98XXXXXX42
+                Status: ACTIVE
+                Issue Date: 2026-01-10
+                Valid Until: 2036-01-10""");
 
-        SYNTHETIC_TEMPLATES.put("INCOME_CERTIFICATE_MISSING_FIELD", """
-                INCOME CERTIFICATE
-                Government of Demo State
-                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT
+        SYNTHETIC_TEMPLATES.put("AADHAAR_CITIZEN_MISMATCH", """
+                UNIQUE IDENTIFICATION AUTHORITY (SIMULATED DEMO)
+                Aadhaar Card — Government of Demo State
+                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT (DEMO ONLY)
 
-                Certificate Number: INC-2026-10021
-                Citizen ID: CIT-2026-8841
-                Address: Chennai, Tamil Nadu
-                Issue Date: 2026-08-10
-                Valid Until: 2027-08-10""");
-
-        SYNTHETIC_TEMPLATES.put("INCOME_CERTIFICATE_CITIZEN_MISMATCH", """
-                INCOME CERTIFICATE
-                Government of Demo State
-                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT
-
-                Certificate Number: INC-2026-99999
-                Name: Rahul Kumar Verma
+                Aadhaar Number: XXXX-XXXX-9999
+                Full Name: Rahul Kumar Verma
                 Citizen ID: CIT-2026-0000
+                Date of Birth: 1991-02-20
+                Gender: Male
                 Address: Delhi, New Delhi
-                Annual Income: ₹450000
-                Issue Date: 2026-08-10
-                Valid Until: 2027-08-10""");
+                Issue Date: 2026-01-10
+                Valid Until: 2036-01-10""");
 
-        SYNTHETIC_TEMPLATES.put("INCOME_CERTIFICATE_EXPIRED", """
-                INCOME CERTIFICATE
-                Government of Demo State
-                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT
+        SYNTHETIC_TEMPLATES.put("PAN_CARD_VALID", """
+                INCOME TAX DEPARTMENT / NSDL (SIMULATED DEMO)
+                Permanent Account Number (PAN) Card
+                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT (DEMO ONLY)
 
-                Certificate Number: INC-2026-10021
-                Name: Aarav Sharma
+                PAN Number: ABCPS4821K
+                Full Name: Aarav Sharma
+                Citizen ID: CIT-2026-8841
+                Date of Birth: 1995-06-14
+                Aadhaar Linked: YES (XXXX-XXXX-4821)
+                Address: 14 Marina Road, Mylapore, Chennai, Tamil Nadu
+                Status: ACTIVE
+                Issue Date: 2026-02-15
+                Valid Until: 2036-02-15""");
+
+        SYNTHETIC_TEMPLATES.put("PAN_CARD_MISSING_FIELD", """
+                INCOME TAX DEPARTMENT / NSDL (SIMULATED DEMO)
+                Permanent Account Number (PAN) Card
+                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT (DEMO ONLY)
+
+                PAN Number: ABCPS4821K
                 Citizen ID: CIT-2026-8841
                 Address: Chennai, Tamil Nadu
-                Annual Income: ₹250000
-                Issue Date: 2024-01-10
-                Valid Until: 2025-01-10""");
+                Issue Date: 2026-02-15""");
+
+        SYNTHETIC_TEMPLATES.put("VOTER_ID_VALID", """
+                ELECTION COMMISSION (SIMULATED DEMO)
+                Elector's Photo Identity Card (Voter ID / EPIC)
+                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT (DEMO ONLY)
+
+                EPIC Number: TNQ4821930
+                Full Name: Aarav Sharma
+                Citizen ID: CIT-2026-8841
+                Date of Birth: 1995-06-14
+                Gender: Male
+                Constituency: Mylapore
+                Address: 14 Marina Road, Mylapore, Chennai, Tamil Nadu
+                Pincode: 600028
+                Status: ACTIVE
+                Issue Date: 2026-03-01
+                Valid Until: 2036-03-01""");
+
+        SYNTHETIC_TEMPLATES.put("VOTER_ID_EXPIRED_PROOF", """
+                ELECTION COMMISSION (SIMULATED DEMO)
+                Voter Slip — Old Constituency
+                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT (DEMO ONLY)
+
+                EPIC Number: TNQ4821930
+                Full Name: Aarav Sharma
+                Citizen ID: CIT-2026-8841
+                Constituency: Old Demo Ward
+                Address: Chennai, Tamil Nadu
+                Issue Date: 2020-01-10
+                Valid Until: 2024-01-10""");
 
         SYNTHETIC_TEMPLATES.put("ADDRESS_PROOF_VALID", """
                 ELECTRICITY UTILITY BILL
@@ -68,54 +103,11 @@ public final class SyntheticFixtures {
                 Consumer Number: EB-2026-55421
                 Consumer Name: Aarav Sharma
                 Citizen ID: CIT-2026-8841
-                Premises Address: 42 Temple View Road, Chennai, Tamil Nadu
+                Premises Address: 14 Marina Road, Mylapore, Chennai, Tamil Nadu
                 Pincode: 600028
                 Bill Date: 2026-08-01
                 Valid Until: 2026-11-01
                 Connection Type: Domestic""");
-
-        SYNTHETIC_TEMPLATES.put("COMMUNITY_CERTIFICATE_VALID", """
-                COMMUNITY AND CASTE CERTIFICATE
-                Government of Demo State
-                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT
-
-                Certificate Number: COMM-2026-4412
-                Applicant Name: Aarav Sharma
-                Citizen ID: CIT-2026-8841
-                Address: Chennai, Tamil Nadu
-                Community / Category: OBC
-                Sub-caste: Demo Group A
-                Issue Date: 2026-05-15
-                Valid Until: 2030-05-15
-                Authorized Signatory: Tehsildar Office""");
-
-        SYNTHETIC_TEMPLATES.put("IDENTITY_DOCUMENT_VALID", """
-                DEMO CITIZEN IDENTITY CARD
-                Government of Demo State
-                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT (DEMO ONLY)
-
-                Identity Number: XXXX-XXXX-8841
-                Full Name: Aarav Sharma
-                Citizen ID: CIT-2026-8841
-                Date of Birth: 1995-06-14
-                Gender: Male
-                Address: Chennai, Tamil Nadu
-                Issue Date: 2026-01-01""");
-
-        SYNTHETIC_TEMPLATES.put("RESIDENCE_CERTIFICATE_VALID", """
-                DOMICILE & RESIDENCE CERTIFICATE
-                Government of Demo State
-                SIMULATED DOCUMENT — NOT AN OFFICIAL DOCUMENT
-
-                Certificate Number: RES-2026-9931
-                Resident Name: Aarav Sharma
-                Citizen ID: CIT-2026-8841
-                State: Tamil Nadu
-                City: Chennai
-                Pincode: 600028
-                Years of Residence: 7 Years
-                Issue Date: 2026-06-20
-                Valid Until: 2028-06-20""");
 
         SYNTHETIC_TEMPLATES.put("UNKNOWN_DOCUMENT", """
                 GROCERY SHOPPING LIST
