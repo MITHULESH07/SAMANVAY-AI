@@ -44,10 +44,20 @@ public class AdminController {
     public AdminController(
             @Value("${samanvay.orchestrator-url:http://127.0.0.1:8081}") String orchUrl,
             @Value("${samanvay.gov-connector-url:http://127.0.0.1:8082}") String govUrl,
-            @Value("${samanvay.rag-service-url:http://127.0.0.1:8084}") String ragUrl) {
-        this.orchestratorClient = RestClient.builder().baseUrl(orchUrl).build();
-        this.govClient = RestClient.builder().baseUrl(govUrl).build();
-        this.ragClient = RestClient.builder().baseUrl(ragUrl).build();
+            @Value("${samanvay.rag-service-url:http://127.0.0.1:8084}") String ragUrl,
+            @Value("${samanvay.internal.token:${INTERNAL_SERVICE_TOKEN:}}") String internalToken) {
+        RestClient.Builder orchBuilder = RestClient.builder().baseUrl(orchUrl);
+        RestClient.Builder govBuilder = RestClient.builder().baseUrl(govUrl);
+        RestClient.Builder ragBuilder = RestClient.builder().baseUrl(ragUrl);
+        if (internalToken != null && !internalToken.isBlank()) {
+            String tok = internalToken.trim();
+            orchBuilder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, tok);
+            govBuilder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, tok);
+            ragBuilder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, tok);
+        }
+        this.orchestratorClient = orchBuilder.build();
+        this.govClient = govBuilder.build();
+        this.ragClient = ragBuilder.build();
     }
 
     @GetMapping("/actuator/health")

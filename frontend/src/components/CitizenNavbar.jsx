@@ -11,7 +11,7 @@ import {
   LogIn,
 } from "lucide-react"
 import { useApp } from "../context/AppContext"
-import { citizenLogout, getCitizenToken } from "../services/api"
+import { citizenLogout, getCitizenToken, hasRole } from "../services/api"
 import { getCitizenProfile, firstNameOf } from "../utils/citizenProfile"
 import { cn } from "../utils/cn"
 
@@ -32,6 +32,7 @@ export default function CitizenNavbar() {
   const navigate = useNavigate()
   const { theme, toggleTheme } = useApp()
   const loggedIn = Boolean(getCitizenToken())
+  const isPrivileged = loggedIn && (hasRole("ADMIN") || hasRole("OPERATOR"))
   const handleLogout = async () => {
     await citizenLogout()
     navigate("/login", { replace: true })
@@ -114,6 +115,16 @@ export default function CitizenNavbar() {
                 {initialsOf(profile)}
               </span>
               <span className="truncate max-w-[110px]">{firstNameOf(profile)}</span>
+            </Link>
+          )}
+
+          {isPrivileged && (
+            <Link
+              to="/admin"
+              title="Open Admin Console"
+              className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-full border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-950/40 transition-colors"
+            >
+              Admin
             </Link>
           )}
 

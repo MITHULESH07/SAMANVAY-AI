@@ -1,25 +1,52 @@
 const BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "") + "/api";
-const CITIZEN_TOKEN_KEY = "samanvay_citizen_token";
-const CITIZEN_USER_KEY = "samanvay_citizen_user";
+const ACCESS_TOKEN_KEY = "samanvay_access_token";
+const USER_KEY = "samanvay_user";
+
+// Keep access token in memory + sessionStorage (never localStorage for better security hygiene).
+// The refresh token is stored securely in an HttpOnly SameSite=Lax cookie managed by the server.
+let memoryAccessToken = "";
+let refreshInFlight = null;
 
 export function getCitizenToken() {
-  try { return localStorage.getItem(CITIZEN_TOKEN_KEY) || ""; } catch { return ""; }
+  if (memoryAccessToken) return memoryAccessToken;
+  try {
+    const t = sessionStorage.getItem(ACCESS_TOKEN_KEY) || "";
+    if (t) memoryAccessToken = t;
+    return t;
+  } catch {
+    return "";
+  }
 }
 
 export function getStoredCitizenUser() {
   try {
-    const raw = localStorage.getItem(CITIZEN_USER_KEY);
+    const raw = sessionStorage.getItem(USER_KEY);
     return raw ? JSON.parse(raw) : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
-export function setCitizenSession(token, user) {
+export function getUserRoles() {
+  const user = getStoredCitizenUser();
+  if (!user) return [];
+  if (Array.isArray(user.roles)) return user.roles.map((r) => String(r).toUpperCase());
+  if (user.role) return [String(user.role).toUpperCase()];
+  return [];
+}
+
+export function hasRole(role) {
+  return getUserRoles().includes(String(role).toUpperCase());
+}
+
+export function setCitizenSession(accessToken, user) {
+  memoryAccessToken = accessToken || "";
   try {
-    if (token) localStorage.setItem(CITIZEN_TOKEN_KEY, token);
-    else localStorage.removeItem(CITIZEN_TOKEN_KEY);
-    if (user) localStorage.setItem(CITIZEN_USER_KEY, JSON.stringify(user));
-    else localStorage.removeItem(CITIZEN_USER_KEY);
-  } catch { /* ignore */ }
+    if (accessToken) sessionStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
+    else sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+    if (user) sessionStorage.setItem(USER_KEY, JSON.stringify(user));
+    else sessionStorage.removeItem(USER_KEY);
+  } catch { /* ignore storage restrictions */ }
 }
 
 export function clearCitizenSession() {
@@ -31,60 +58,145 @@ function authHeaders(extra = {}) {
   return token ? { ...extra, Authorization: `Bearer ${token}` } : { ...extra };
 }
 
+/**
+ * Single-flight refresh using the server-managed HttpOnly refresh cookie.
+ * Prevents concurrent duplicate refresh requests and infinite loops.
+ */
+export async function refreshAccessToken() {
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const r = await fetch(`${BASE}/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+      });
+      if (!r.ok) {
+        clearCitizenSession();
+        return null;
+      }
+      const data = await r.json();
+      const newToken = data?.accessToken || data?.token || "";
+      if (!newToken) {
+        clearCitizenSession();
+        return null;
+      }
+      setCitizenSession(newToken, data?.user || getStoredCitizenUser());
+      return newToken;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+/**
+ * Wrapper around fetch that attaches Bearer JWT, sends cookies, and performs at most ONE
+ * silent refresh retry on HTTP 401.
+ */
+export async function apiFetch(url, options = {}, { skipAuth = false, isRetry = false } = {}) {
+  const headers = skipAuth ? { ...(options.headers || {}) } : authHeaders(options.headers || {});
+  const res = await fetch(url, { ...options, headers, credentials: "include" });
+
+  if (res.status === 401 && !skipAuth && !isRetry) {
+    const renewed = await refreshAccessToken();
+    if (renewed) {
+      return apiFetch(url, options, { skipAuth: false, isRetry: true });
+    }
+  }
+  return res;
+}
+
 async function handle(r) {
   let data = null;
-  try { data = await r.json(); } catch { throw new Error(`Request failed (HTTP ${r.status})`); }
+  try {
+    data = await r.json();
+  } catch {
+    throw new Error(`Request failed (HTTP ${r.status})`);
+  }
   if (r.status === 401) {
     clearCitizenSession();
-    const err = new Error(data?.error?.message || "Please sign in to continue.");
+    const err = new Error(data?.error?.message || "Your session has expired. Please sign in again.");
     err.status = 401;
     throw err;
   }
-  if (!r.ok) throw new Error(data?.error?.message || data?.error || `Request failed (HTTP ${r.status})`);
+  if (r.status === 403) {
+    const err = new Error(data?.error?.message || "You do not have permission to perform this action.");
+    err.status = 403;
+    throw err;
+  }
+  if (!r.ok) {
+    const err = new Error(data?.error?.message || data?.error || `Request failed (HTTP ${r.status})`);
+    err.status = r.status;
+    err.details = data?.error?.details;
+    throw err;
+  }
   return data;
 }
 
-// ---- Citizen JWT Authentication ----
-export async function citizenLogin(email, password) {
+// ---- Unified Authentication ----
+export async function citizenLogin(identifier, password) {
   const r = await fetch(`${BASE}/auth/login`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ identifier, email: identifier, password }),
   });
   const data = await handle(r);
-  if (data?.token) setCitizenSession(data.token, data.user);
+  const accessToken = data?.accessToken || data?.token;
+  if (accessToken) setCitizenSession(accessToken, data.user);
   return data;
 }
 
 export async function citizenRegister(payload) {
   const r = await fetch(`${BASE}/auth/register`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   const data = await handle(r);
-  if (data?.token) setCitizenSession(data.token, data.user);
+  const accessToken = data?.accessToken || data?.token;
+  if (accessToken) setCitizenSession(accessToken, data.user);
   return data;
 }
 
 export async function citizenLogout() {
   try {
-    await fetch(`${BASE}/auth/logout`, { method: "POST", headers: authHeaders() });
+    await fetch(`${BASE}/auth/logout`, {
+      method: "POST",
+      credentials: "include",
+      headers: authHeaders(),
+    });
+  } catch { /* ignore */ }
+  clearCitizenSession();
+}
+
+export async function citizenLogoutAll() {
+  try {
+    await apiFetch(`${BASE}/auth/logout-all`, { method: "POST" });
   } catch { /* ignore */ }
   clearCitizenSession();
 }
 
 export async function citizenCheckAuth() {
-  const token = getCitizenToken();
-  if (!token) return { authenticated: false };
+  let token = getCitizenToken();
+  if (!token) {
+    token = await refreshAccessToken();
+    if (!token) return { authenticated: false };
+  }
   try {
-    const r = await fetch(`${BASE}/auth/me`, { headers: authHeaders() });
+    const r = await apiFetch(`${BASE}/auth/me`);
     if (!r.ok) {
       clearCitizenSession();
       return { authenticated: false };
     }
     const data = await r.json();
-    if (data?.user) setCitizenSession(token, data.user);
+    if (data?.user) setCitizenSession(getCitizenToken(), data.user);
     return { authenticated: true, user: data?.user };
   } catch {
     return { authenticated: false };
@@ -97,54 +209,98 @@ export function getEventsUrl(requestId) {
   return token ? `${baseUrl}?token=${encodeURIComponent(token)}` : baseUrl;
 }
 
-export async function orchestrate(query, citizen = null){
+export async function orchestrate(query, citizen = null) {
   const body = citizen ? { query, citizen } : { query };
-  const r = await fetch(`${BASE}/orchestrate`, { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
-  return handle(r);
-}
-
-export async function getPlan(query){
-  const r = await fetch(`${BASE}/agents/plan`, { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ query }) });
-  return handle(r);
-}
-export async function getApplications(){ return handle(await fetch(`${BASE}/applications`)); }
-export async function getServices(){ return handle(await fetch(`${BASE}/services`)); }
-export async function getTools(){ return handle(await fetch(`${BASE}/tools`)); }
-export async function getSchemes(){ return handle(await fetch(`${BASE}/schemes`)); }
-export async function checkApplicationStatus(id){ return handle(await fetch(`${BASE}/gov/application/${encodeURIComponent(id)}`)); }
-export async function getApplicationDetail(id){ return handle(await fetch(`${BASE}/applications/${encodeURIComponent(id)}`)); }
-
-// ---- Human-in-the-loop approval (SIH demo) ----
-export async function getOrchestrationRequest(requestId){
-  const r = await fetch(`${BASE}/orchestrate/${encodeURIComponent(requestId)}`, { headers: authHeaders() });
-  return handle(r);
-}
-export async function approveApplication(requestId){
-  const r = await fetch(`${BASE}/orchestrate/${encodeURIComponent(requestId)}/approve`, { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }) });
-  return handle(r);
-}
-export async function rejectApplication(requestId){
-  const r = await fetch(`${BASE}/orchestrate/${encodeURIComponent(requestId)}/reject`, { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }) });
-  return handle(r);
-}
-export async function getMcpServers(){
-  return handle(await fetch(`${BASE}/mcp/servers`, { headers: authHeaders() }));
-}
-
-// ---- User Profiles & Working States (DB-backed) ----
-export async function getUserProfiles(){ return handle(await fetch(`${BASE}/profiles`, { headers: authHeaders() })); }
-export async function getUserProfile(id){ return handle(await fetch(`${BASE}/profiles/${encodeURIComponent(id)}`, { headers: authHeaders() })); }
-export async function saveUserProfile(profile){
-  const r = await fetch(`${BASE}/profiles`, { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(profile) });
-  return handle(r);
-}
-export async function getUserStates(id){ return handle(await fetch(`${BASE}/profiles/${encodeURIComponent(id)}/states`, { headers: authHeaders() })); }
-export async function verifyDocument(formData) {
-  const r = await fetch(`${BASE}/documents/verify`, {
+  const r = await apiFetch(`${BASE}/orchestrate`, {
     method: "POST",
-    body: formData, // multipart/form-data boundary automatically set by browser
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
   });
   return handle(r);
+}
+
+export async function getPlan(query) {
+  const r = await apiFetch(`${BASE}/agents/plan`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query }),
+  });
+  return handle(r);
+}
+
+export async function getApplications() {
+  return handle(await apiFetch(`${BASE}/applications`));
+}
+
+export async function getServices() {
+  return handle(await fetch(`${BASE}/services`));
+}
+
+export async function getTools() {
+  return handle(await fetch(`${BASE}/tools`));
+}
+
+export async function getSchemes() {
+  return handle(await fetch(`${BASE}/schemes`));
+}
+
+export async function checkApplicationStatus(id) {
+  return handle(await apiFetch(`${BASE}/gov/application/${encodeURIComponent(id)}`));
+}
+
+export async function getApplicationDetail(id) {
+  return handle(await apiFetch(`${BASE}/applications/${encodeURIComponent(id)}`));
+}
+
+// ---- Human-in-the-loop approval ----
+export async function getOrchestrationRequest(requestId) {
+  return handle(await apiFetch(`${BASE}/orchestrate/${encodeURIComponent(requestId)}`));
+}
+
+export async function approveApplication(requestId) {
+  return handle(await apiFetch(`${BASE}/orchestrate/${encodeURIComponent(requestId)}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  }));
+}
+
+export async function rejectApplication(requestId) {
+  return handle(await apiFetch(`${BASE}/orchestrate/${encodeURIComponent(requestId)}/reject`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  }));
+}
+
+export async function getMcpServers() {
+  return handle(await apiFetch(`${BASE}/mcp/servers`));
+}
+
+// ---- User Profiles & Working States (DB-backed, ownership enforced server-side) ----
+export async function getUserProfiles() {
+  return handle(await apiFetch(`${BASE}/profiles`));
+}
+
+export async function getUserProfile(id) {
+  return handle(await apiFetch(`${BASE}/profiles/${encodeURIComponent(id)}`));
+}
+
+export async function saveUserProfile(profile) {
+  return handle(await apiFetch(`${BASE}/profiles`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(profile),
+  }));
+}
+
+export async function getUserStates(id) {
+  return handle(await apiFetch(`${BASE}/profiles/${encodeURIComponent(id)}/states`));
+}
+
+export async function verifyDocument(formData) {
+  return handle(await apiFetch(`${BASE}/documents/verify`, {
+    method: "POST",
+    body: formData,
+  }));
 }
 
 export async function getDocumentTemplates() {
@@ -153,11 +309,10 @@ export async function getDocumentTemplates() {
 
 // ---- RAG PDF Knowledge Pipeline ----
 export async function uploadRagPdf(formData) {
-  const r = await fetch(`${BASE}/rag/documents/upload`, {
+  return handle(await apiFetch(`${BASE}/rag/documents/upload`, {
     method: "POST",
     body: formData,
-  });
-  return handle(r);
+  }));
 }
 
 export async function getRagDocuments() {
@@ -165,10 +320,9 @@ export async function getRagDocuments() {
 }
 
 export async function deleteRagDocument(id) {
-  const r = await fetch(`${BASE}/rag/documents/${encodeURIComponent(id)}`, {
+  return handle(await apiFetch(`${BASE}/rag/documents/${encodeURIComponent(id)}`, {
     method: "DELETE",
-  });
-  return handle(r);
+  }));
 }
 
 export function getRagDocumentFileUrl(id) {
@@ -184,19 +338,18 @@ export async function searchRagKnowledge(query, limit = 4) {
   return handle(r);
 }
 
-// ---- Local Open-Source Voice (Whisper STT + Offline TTS) ----
+// ---- Local Open-Source Voice ----
 export async function transcribeVoice(audioBlob, filename = "recording.webm") {
   const formData = new FormData();
   formData.append("audio", audioBlob, filename);
-  const r = await fetch(`${BASE}/voice/transcribe`, {
+  return handle(await apiFetch(`${BASE}/voice/transcribe`, {
     method: "POST",
     body: formData,
-  });
-  return handle(r);
+  }));
 }
 
 export async function synthesizeSpeech(text, rate = 175) {
-  const r = await fetch(`${BASE}/voice/speak`, {
+  const r = await apiFetch(`${BASE}/voice/speak`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, rate }),
@@ -211,5 +364,3 @@ export async function synthesizeSpeech(text, rate = 175) {
   }
   return r.blob();
 }
-
-

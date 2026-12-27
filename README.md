@@ -158,4 +158,90 @@ VOICE_SERVICE_URL=http://127.0.0.1:8001
 - `GET /api/applications`, `GET /api/services`, `GET /api/schemes`, `GET /api/tools`, `GET /api/citizen` — Simulated government connector endpoints.
 
 ### Admin Observability
-- `GET /api/admin/**` — Aggregated citizen requests, execution traces, planner telemetry, RAG metrics, dashboard stats, and live service health checks.
+- `GET /api/admin/**` — Aggregated citizen requests, execution traces, planner telemetry, RAG metrics, dashboard stats, and live service health checks (requires `ADMIN` or `OPERATOR` JWT; system-level stats/profiles require `ADMIN`).
+
+---
+
+## Module 1 — Authentication & Authorization Architecture
+
+### Overview
+SAMANVAY AI uses a unified, stateless **HS256 JWT + rotating HttpOnly Refresh Token** security model shared across the API Gateway and every Spring Boot microservice via `samanvay-common`:
+
+1. **Passwords**: Hashed using **BCrypt (cost factor 12)**. Legacy PBKDF2 accounts auto-upgrade transparently on successful login. Strong password policy enforced (≥ 8 chars, upper, lower, digit, special char).
+2. **Access Token (JWT HS256)**: Short-lived (default **15 min** / `JWT_ACCESS_TTL_SECONDS=900`), signed with `JWT_SECRET` (≥ 32 bytes), includes `iss`, `sub`, `jti`, `typ=access`, `roles`, `iat`, `exp`. Never contains passwords or Aadhaar/PAN/Voter numbers.
+3. **Refresh Token**: Cryptographically random opaque token. Stored in PostgreSQL **only as a SHA-256 hash** (`refresh_tokens`). Delivered via an `HttpOnly`, `SameSite=Lax` cookie (`samanvay_rt`, `Secure` controlled by `COOKIE_SECURE`).
+   - **Rotation**: Every `POST /api/auth/refresh` issues a brand new refresh token and revokes the previous one (`replaced_by_token_id`).
+   - **Reuse Detection**: Presenting an already-revoked refresh token immediately revokes **all** active refresh tokens for that user and logs `REFRESH_TOKEN_REUSE_DETECTED`.
+4. **Roles & Permissions (RBAC)**:
+   - `CITIZEN`: Personal profile, own applications/workflows, citizen approvals. Cannot access other citizens' records or admin endpoints.
+   - `OPERATOR`: Operational review endpoints (`/api/admin/dashboard`, `/api/admin/requests`, `/api/admin/health`). Cannot change citizen identity info or grant admin roles.
+   - `ADMIN`: Administrative endpoints, user/role/status management, security audit logs. **Cannot** approve/reject citizen operations or modify citizen profiles without citizen consent.
+5. **Defense-in-Depth**:
+   - **API Gateway** enforces CORS allowlist, security headers, strips spoofed identity/internal headers, blocks external `/internal/**` & `/mcp/**`, and validates JWTs.
+   - **Downstream Services** independently validate JWTs and enforce ownership checks (`citizenId == auth.userId`).
+   - **Internal Service Calls** (`/internal/**`, `/mcp/**`) require constant-time `X-Internal-Service-Token` (`INTERNAL_SERVICE_TOKEN`).
+6. **Brute-Force Protection**: Sliding-window rate limiter (`LoginRateLimiter`) plus per-account failed-attempt lockout (`AUTH_MAX_FAILED_ATTEMPTS`, `AUTH_LOCKOUT_MINUTES`).
+7. **Database Migration**: Versioned SQL schema at `backend-spring/orchestrator-service/src/main/resources/db/migration/V1__auth_and_authorization.sql` (applied idempotently on startup).
+
+### Authentication Endpoints
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/api/auth/register` | Public | Register a new `CITIZEN` account (no Aadhaar/PAN/Voter ID collected) |
+| `POST` | `/api/auth/login` | Public | Sign in with email or phone + password (rate-limited, lockout-aware) |
+| `POST` | `/api/auth/refresh` | Cookie/Body | Rotate refresh token and issue new access token |
+| `POST` | `/api/auth/logout` | Public/Cookie | Revoke current refresh token and clear cookie |
+| `POST` | `/api/auth/logout-all` | Bearer JWT | Revoke all active refresh tokens for the authenticated user |
+| `GET` | `/api/auth/me` | Bearer JWT | Return authenticated user DTO (no entity/hash exposure) |
+| `GET` | `/api/auth/admin/users` | `ADMIN` | List all user accounts (without password hashes) |
+| `PUT` | `/api/auth/admin/users/{id}/roles` | `ADMIN` | Update user roles (`CITIZEN`, `OPERATOR`, `ADMIN`) |
+| `PUT` | `/api/auth/admin/users/{id}/status` | `ADMIN` | Set account status (`ACTIVE`, `DISABLED`, `LOCKED`) |
+| `GET` | `/api/auth/admin/audit-logs` | `ADMIN` | Retrieve security audit logs |
+
+### Required Security Environment Variables
+
+```env
+JWT_SECRET=<random-secret-at-least-32-bytes>
+JWT_ISSUER=samanvay-ai
+JWT_ACCESS_TTL_SECONDS=900
+JWT_REFRESH_TTL_SECONDS=604800
+COOKIE_SECURE=false
+INTERNAL_SERVICE_TOKEN=<random-hex-token>
+CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001
+AUTH_MAX_FAILED_ATTEMPTS=5
+AUTH_LOCKOUT_MINUTES=15
+AUTH_RATE_LIMIT_PER_MINUTE=20
+ADMIN_EMAIL=
+ADMIN_PASSWORD=
+OPERATOR_EMAIL=
+OPERATOR_PASSWORD=
+DEMO_CITIZEN_PASSWORD=
+```
+
+### Sample `curl` Requests (Synthetic Credentials Only)
+
+```bash
+# 1. Register a citizen
+curl -i -c cookies.txt -X POST http://localhost:3001/api/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"fullName":"Priya Demo","email":"priya.demo@example.com","phone":"+919876543210","password":"ChangeMe@2026!"}'
+
+# 2. Login (email or phone)
+curl -i -c cookies.txt -X POST http://localhost:3001/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"identifier":"priya.demo@example.com","password":"ChangeMe@2026!"}'
+
+# 3. Get current user profile
+curl -s http://localhost:3001/api/auth/me \
+  -H "Authorization: Bearer <ACCESS_TOKEN>"
+
+# 4. Rotate refresh token using HttpOnly cookie
+curl -i -b cookies.txt -c cookies.txt -X POST http://localhost:3001/api/auth/refresh
+
+# 5. Logout (revoke current refresh token)
+curl -i -b cookies.txt -X POST http://localhost:3001/api/auth/logout
+
+# 6. Logout from all devices
+curl -i -X POST http://localhost:3001/api/auth/logout-all \
+  -H "Authorization: Bearer <ACCESS_TOKEN>"
+```

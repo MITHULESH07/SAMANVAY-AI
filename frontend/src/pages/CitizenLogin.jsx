@@ -1,29 +1,65 @@
 import { useState } from "react"
 import { useNavigate, Link } from "react-router-dom"
-import { Lock, Mail, User, ArrowLeft, AlertCircle, Sparkles, MapPin, Phone } from "lucide-react"
+import { Lock, Mail, User, ArrowLeft, AlertCircle, Sparkles, MapPin, Phone, CheckCircle2 } from "lucide-react"
 import { citizenLogin, citizenRegister } from "../services/api"
+
+const PASSWORD_RULES = [
+  { id: "len", label: "At least 8 characters", test: (p) => p.length >= 8 },
+  { id: "upper", label: "One uppercase letter", test: (p) => /[A-Z]/.test(p) },
+  { id: "lower", label: "One lowercase letter", test: (p) => /[a-z]/.test(p) },
+  { id: "digit", label: "One number", test: (p) => /[0-9]/.test(p) },
+  { id: "special", label: "One special character", test: (p) => /[^A-Za-z0-9\s]/.test(p) },
+]
 
 export default function CitizenLogin() {
   const navigate = useNavigate()
   const [mode, setMode] = useState("login")
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
+  const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
+  const [confirmPassword, setConfirmPassword] = useState("")
   const [city, setCity] = useState("Chennai")
   const [stateName, setStateName] = useState("Tamil Nadu")
-  const [mobile, setMobile] = useState("")
+  const [phone, setPhone] = useState("")
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError("")
+
+    if (mode === "register") {
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.")
+        return
+      }
+      const failedRule = PASSWORD_RULES.find((r) => !r.test(password))
+      if (failedRule) {
+        setError(`Password policy: ${failedRule.label}.`)
+        return
+      }
+      if (!phone.trim()) {
+        setError("Phone number is required.")
+        return
+      }
+    }
+
     setLoading(true)
     try {
       if (mode === "login") {
-        await citizenLogin(email, password)
+        await citizenLogin(identifier.trim(), password)
       } else {
-        await citizenRegister({ name, email, password, city, state: stateName, mobile })
+        await citizenRegister({
+          fullName: name.trim(),
+          name: name.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
+          mobile: phone.trim(),
+          password,
+          city: city.trim(),
+          state: stateName.trim(),
+        })
       }
       navigate("/citizen", { replace: true })
     } catch (err) {
@@ -44,7 +80,7 @@ export default function CitizenLogin() {
             {mode === "login" ? "Citizen Sign In" : "Create Citizen Account"}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Secured with JWT session authentication.
+            Secured with short-lived JWT & rotating HttpOnly refresh tokens.
           </p>
         </div>
 
@@ -66,38 +102,72 @@ export default function CitizenLogin() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
-          {mode === "register" && (
+          {mode === "register" ? (
+            <>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Full Name</label>
+                <div className="relative">
+                  <User size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Enter your full name"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-night-border bg-white dark:bg-night-elevated text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Email</label>
+                <div className="relative">
+                  <Mail size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-night-border bg-white dark:bg-night-elevated text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Phone Number</label>
+                <div className="relative">
+                  <Phone size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    autoComplete="tel"
+                    placeholder="+919876543210"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-night-border bg-white dark:bg-night-elevated text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    required
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Full Name</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Email or Phone</label>
               <div className="relative">
-                <User size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Mail size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Enter your full name"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  autoComplete="username"
+                  placeholder="you@example.com or +91..."
                   className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-night-border bg-white dark:bg-night-elevated text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   required
                 />
               </div>
             </div>
           )}
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Email</label>
-            <div className="relative">
-              <Mail size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
-                placeholder="you@example.com"
-                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-night-border bg-white dark:bg-night-elevated text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                required
-              />
-            </div>
-          </div>
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Password</label>
@@ -108,7 +178,7 @@ export default function CitizenLogin() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete={mode === "login" ? "current-password" : "new-password"}
-                placeholder={mode === "login" ? "Enter your password" : "Min. 6 characters"}
+                placeholder={mode === "login" ? "Enter your password" : "Create a strong password"}
                 className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-night-border bg-white dark:bg-night-elevated text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 required
               />
@@ -117,6 +187,34 @@ export default function CitizenLogin() {
 
           {mode === "register" && (
             <>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Confirm Password</label>
+                <div className="relative">
+                  <Lock size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                    placeholder="Re-enter your password"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-night-border bg-white dark:bg-night-elevated text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-night-elevated border border-slate-200 dark:border-night-border space-y-1">
+                {PASSWORD_RULES.map((rule) => {
+                  const ok = rule.test(password)
+                  return (
+                    <div key={rule.id} className={`flex items-center gap-1.5 text-[11px] ${ok ? "text-emerald-600 dark:text-emerald-400" : "text-slate-500 dark:text-slate-400"}`}>
+                      <CheckCircle2 size={12} className={ok ? "opacity-100" : "opacity-30"} />
+                      <span>{rule.label}</span>
+                    </div>
+                  )
+                })}
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">City</label>
@@ -140,19 +238,9 @@ export default function CitizenLogin() {
                   />
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Mobile (optional)</label>
-                <div className="relative">
-                  <Phone size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={mobile}
-                    onChange={(e) => setMobile(e.target.value)}
-                    placeholder="+91-XXXXXXXXXX"
-                    className="w-full pl-10 pr-3.5 py-2 rounded-xl border border-slate-300 dark:border-night-border bg-white dark:bg-night-elevated text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Do not enter Aadhaar, PAN, or Voter ID numbers during account registration.
+              </p>
             </>
           )}
 
@@ -172,20 +260,12 @@ export default function CitizenLogin() {
           </button>
         </form>
 
-        {mode === "login" && (
-          <div className="mt-4 p-3 rounded-xl bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-900/50 border-l-4 border-l-[#EA580C] text-[11px] text-[#0F172A] dark:text-slate-300">
-            <div className="font-semibold text-[#EA580C] dark:text-orange-300 mb-0.5">Demo Account</div>
-            <div>Email: <span className="font-mono">aarav.s.demo@samanvay.ai</span></div>
-            <div>Password: <span className="font-mono">password123</span></div>
-          </div>
-        )}
-
         <div className="mt-5 pt-4 border-t border-slate-200 dark:border-night-border flex items-center justify-between text-xs">
           <Link to="/" className="inline-flex items-center gap-1 text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400">
             <ArrowLeft size={13} />
             Back to Home
           </Link>
-          <span className="text-slate-400 font-mono">JWT HS256</span>
+          <span className="text-slate-400 font-mono">BCrypt · JWT HS256</span>
         </div>
       </div>
     </div>

@@ -1,73 +1,59 @@
 package ai.samanvay.admin.auth;
 
+import ai.samanvay.common.security.AuthPrincipal;
+import ai.samanvay.common.security.JwtTokenUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClient;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
-import java.time.Instant;
-import java.util.Base64;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.UUID;
 
+/**
+ * Stateless JWT authentication service for admin-service.
+ * Delegates credential verification to orchestrator-service's PostgreSQL-backed /api/auth/login
+ * so there is a single source of truth for users, BCrypt passwords, roles, lockouts, and audit logs.
+ */
 @Service
 public class AdminAuthService {
 
-    public record Session(String token, String username, Instant createdAt, Instant expiresAt) {}
+    private static final Logger log = LoggerFactory.getLogger(AdminAuthService.class);
 
-    private static final long TTL_SECONDS = 24 * 3600L;
-    private final String adminUsername;
-    private final String adminPassword;
-    private final SecureRandom random = new SecureRandom();
-    private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+    private final JwtTokenUtil jwtTokenUtil;
+    private final RestClient orchestratorClient;
 
     public AdminAuthService(
-            @Value("${samanvay.admin.username:${ADMIN_USERNAME:admin}}") String adminUsername,
-            @Value("${samanvay.admin.password:${ADMIN_PASSWORD:admin123}}") String adminPassword) {
-        this.adminUsername = adminUsername;
-        this.adminPassword = adminPassword;
+            @Value("${samanvay.jwt.secret:${JWT_SECRET:}}") String jwtSecret,
+            @Value("${samanvay.jwt.issuer:${JWT_ISSUER:samanvay-ai}}") String jwtIssuer,
+            @Value("${samanvay.jwt.access-ttl-seconds:${JWT_ACCESS_TTL_SECONDS:900}}") long accessTtlSeconds,
+            @Value("${samanvay.orchestrator-url:http://127.0.0.1:8081}") String orchestratorUrl,
+            ObjectMapper objectMapper) {
+        if (jwtSecret == null || jwtSecret.isBlank()) {
+            log.warn("JWT_SECRET is not set on admin-service; generating ephemeral dev key.");
+            jwtSecret = "ephemeral-dev-only-" + UUID.randomUUID() + "-" + UUID.randomUUID();
+        }
+        this.jwtTokenUtil = new JwtTokenUtil(jwtSecret, jwtIssuer, accessTtlSeconds, objectMapper);
+        this.orchestratorClient = RestClient.builder().baseUrl(orchestratorUrl).build();
     }
 
-    public Session login(String username, String password) {
-        if (password == null || password.isBlank()) {
+    public AuthPrincipal verify(String token) {
+        return jwtTokenUtil.verifyAccessToken(token);
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> delegateLogin(String identifier, String password) {
+        try {
+            return orchestratorClient.post()
+                    .uri("/api/auth/login")
+                    .body(Map.of("identifier", identifier, "password", password))
+                    .retrieve()
+                    .body(Map.class);
+        } catch (HttpClientErrorException e) {
             return null;
         }
-        boolean userOk = username == null || username.isBlank() || constantTimeEquals(adminUsername, username.trim());
-        boolean passOk = constantTimeEquals(adminPassword, password);
-        if (!userOk || !passOk) {
-            return null;
-        }
-        byte[] bytes = new byte[32];
-        random.nextBytes(bytes);
-        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        Instant now = Instant.now();
-        Session session = new Session(token, adminUsername, now, now.plusSeconds(TTL_SECONDS));
-        sessions.put(token, session);
-        return session;
-    }
-
-    public Session validate(String token) {
-        if (token == null || token.isBlank()) return null;
-        Session s = sessions.get(token);
-        if (s == null) return null;
-        if (Instant.now().isAfter(s.expiresAt())) {
-            sessions.remove(token);
-            return null;
-        }
-        return s;
-    }
-
-    public void logout(String token) {
-        if (token != null && !token.isBlank()) {
-            sessions.remove(token);
-        }
-    }
-
-    private boolean constantTimeEquals(String a, String b) {
-        return MessageDigest.isEqual(
-                a.getBytes(StandardCharsets.UTF_8),
-                b.getBytes(StandardCharsets.UTF_8)
-        );
     }
 }

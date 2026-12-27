@@ -1,16 +1,22 @@
 package ai.samanvay.admin.auth;
 
+import ai.samanvay.common.security.AuthPrincipal;
+import ai.samanvay.common.security.SecurityConstants;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.List;
 
 /**
- * Protects all /api/admin/** endpoints (except /api/admin/auth/login) with Bearer / X-Admin-Token authentication.
+ * Validates unified HS256 Bearer JWT and populates Spring SecurityContext with ROLE_* authorities.
  */
 @Component
 public class AdminAuthFilter extends OncePerRequestFilter {
@@ -24,33 +30,38 @@ public class AdminAuthFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String path = request.getRequestURI();
-        if ("OPTIONS".equalsIgnoreCase(request.getMethod())
-                || !path.startsWith("/api/admin/")
-                || "/api/admin/auth/login".equals(path)) {
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             chain.doFilter(request, response);
             return;
         }
 
         String token = extractToken(request);
-        AdminAuthService.Session session = authService.validate(token);
-        if (session == null) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setContentType("application/json");
-            response.getWriter().write("{\"success\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"Admin authentication required. Please log in.\"}}");
-            return;
+        if (token != null) {
+            AuthPrincipal principal = authService.verify(token);
+            if (principal != null) {
+                List<SimpleGrantedAuthority> authorities = principal.roles().stream()
+                        .map(r -> r.startsWith("ROLE_") ? r : "ROLE_" + r)
+                        .map(SimpleGrantedAuthority::new)
+                        .toList();
+                UsernamePasswordAuthenticationToken auth =
+                        new UsernamePasswordAuthenticationToken(principal, null, authorities);
+                SecurityContextHolder.getContext().setAuthentication(auth);
+                request.setAttribute(SecurityConstants.ATTR_AUTH_PRINCIPAL, principal);
+            }
         }
-
-        request.setAttribute("adminSession", session);
         chain.doFilter(request, response);
     }
 
     public static String extractToken(HttpServletRequest request) {
-        String auth = request.getHeader("Authorization");
-        if (auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            return auth.substring(7).trim();
+        return SecurityConstants.extractBearerToken(request.getHeader(SecurityConstants.AUTHORIZATION_HEADER));
+    }
+
+    public static AuthPrincipal currentPrincipal() {
+        var ctx = SecurityContextHolder.getContext();
+        if (ctx != null && ctx.getAuthentication() != null
+                && ctx.getAuthentication().getPrincipal() instanceof AuthPrincipal p) {
+            return p;
         }
-        String custom = request.getHeader("X-Admin-Token");
-        return (custom != null && !custom.isBlank()) ? custom.trim() : null;
+        return null;
     }
 }

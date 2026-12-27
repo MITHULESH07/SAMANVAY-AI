@@ -47,7 +47,10 @@ public class VoterIdController {
     // ==================== REST API ====================
 
     @GetMapping("/api/voter/records/{citizenId}")
-    public ResponseEntity<?> getRecord(@PathVariable String citizenId) {
+    public ResponseEntity<?> getRecord(@PathVariable String citizenId, jakarta.servlet.http.HttpServletRequest request) {
+        if (!canAccessCitizen(request, citizenId)) {
+            return forbidden("Not authorized to view this Voter ID record.");
+        }
         Map<String, Object> res = lookupRecord(Map.of("citizenId", citizenId));
         return Boolean.TRUE.equals(res.get("found"))
                 ? ResponseEntity.ok(res)
@@ -55,28 +58,79 @@ public class VoterIdController {
     }
 
     @PostMapping("/api/voter/apply")
-    public Map<String, Object> apply(@RequestBody(required = false) Map<String, Object> body) {
-        return applyVoterId(body != null ? body : Map.of());
+    public ResponseEntity<?> apply(@RequestBody(required = false) Map<String, Object> body, jakarta.servlet.http.HttpServletRequest request) {
+        Map<String, Object> payload = body != null ? new LinkedHashMap<>(body) : new LinkedHashMap<>();
+        String target = resolveOwnedCitizenId(request, payload);
+        if (target == null) {
+            return forbidden("Cannot submit a Voter ID application for another citizen.");
+        }
+        if (!target.isEmpty()) payload.put("citizenId", target);
+        return ResponseEntity.ok(applyVoterId(payload));
     }
 
     @PostMapping("/api/voter/update")
-    public Map<String, Object> update(@RequestBody(required = false) Map<String, Object> body) {
-        return updateVoterId(body != null ? body : Map.of());
+    public ResponseEntity<?> update(@RequestBody(required = false) Map<String, Object> body, jakarta.servlet.http.HttpServletRequest request) {
+        Map<String, Object> payload = body != null ? new LinkedHashMap<>(body) : new LinkedHashMap<>();
+        String target = resolveOwnedCitizenId(request, payload);
+        if (target == null) {
+            return forbidden("Cannot update another citizen's Voter ID record.");
+        }
+        if (!target.isEmpty()) payload.put("citizenId", target);
+        return ResponseEntity.ok(updateVoterId(payload));
     }
 
     @GetMapping("/api/voter/applications")
-    public List<Map<String, Object>> listApplications() {
-        return new ArrayList<>(applications.values());
+    public List<Map<String, Object>> listApplications(jakarta.servlet.http.HttpServletRequest request) {
+        ai.samanvay.common.security.AuthPrincipal p = principalOf(request);
+        if (isInternal(request) || (p != null && (p.isAdmin() || p.isOperator()))) {
+            return new ArrayList<>(applications.values());
+        }
+        if (p == null) return List.of();
+        return applications.values().stream()
+                .filter(a -> p.isOwner(String.valueOf(a.get("citizenId"))))
+                .toList();
     }
 
     @GetMapping("/api/voter/applications/{id}")
-    public ResponseEntity<?> getApplication(@PathVariable String id) {
+    public ResponseEntity<?> getApplication(@PathVariable String id, jakarta.servlet.http.HttpServletRequest request) {
         Map<String, Object> app = applications.get(id);
         if (app == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("success", false, "error", "Voter ID application not found: " + id));
         }
+        if (!canAccessCitizen(request, String.valueOf(app.get("citizenId")))) {
+            return forbidden("Not authorized to view this Voter ID application.");
+        }
         return ResponseEntity.ok(app);
+    }
+
+    private boolean isInternal(jakarta.servlet.http.HttpServletRequest req) {
+        return Boolean.TRUE.equals(req.getAttribute(ai.samanvay.common.security.SecurityConstants.ATTR_INTERNAL_CALL));
+    }
+
+    private ai.samanvay.common.security.AuthPrincipal principalOf(jakarta.servlet.http.HttpServletRequest req) {
+        Object o = req.getAttribute(ai.samanvay.common.security.SecurityConstants.ATTR_AUTH_PRINCIPAL);
+        return o instanceof ai.samanvay.common.security.AuthPrincipal p ? p : null;
+    }
+
+    private boolean canAccessCitizen(jakarta.servlet.http.HttpServletRequest req, String citizenId) {
+        if (isInternal(req)) return true;
+        ai.samanvay.common.security.AuthPrincipal p = principalOf(req);
+        return p != null && (p.isOwner(citizenId) || p.isAdmin() || p.isOperator());
+    }
+
+    private String resolveOwnedCitizenId(jakarta.servlet.http.HttpServletRequest req, Map<String, Object> payload) {
+        if (isInternal(req)) return str(payload.get("citizenId"), "");
+        ai.samanvay.common.security.AuthPrincipal p = principalOf(req);
+        if (p == null) return null;
+        String supplied = str(payload.get("citizenId"), "");
+        if (!supplied.isEmpty() && !p.isOwner(supplied)) return null;
+        return p.userId();
+    }
+
+    private ResponseEntity<?> forbidden(String msg) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(Map.of("success", false, "error", Map.of("code", "FORBIDDEN", "message", msg)));
     }
 
     // ==================== MCP SERVER (JSON-RPC 2.0) ====================

@@ -1,11 +1,11 @@
 import { useState } from "react"
 import { useNavigate, Link } from "react-router-dom"
-import { ShieldCheck, Lock, ArrowLeft, AlertCircle } from "lucide-react"
+import { ShieldCheck, Lock, ArrowLeft, AlertCircle, Mail } from "lucide-react"
 import { adminLogin } from "../../services/adminApi"
 
 export default function AdminLogin() {
   const navigate = useNavigate()
-  const [username, setUsername] = useState("admin")
+  const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
@@ -15,7 +15,7 @@ export default function AdminLogin() {
     setError("")
     setLoading(true)
     try {
-      await adminLogin(password, username)
+      await adminLogin(password, identifier.trim())
       navigate("/admin", { replace: true })
     } catch (err) {
       setError(err.message || "Invalid admin credentials")
@@ -33,23 +33,27 @@ export default function AdminLogin() {
           </div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white">Samanvay AI Admin Console</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Protected panel — sign in with your administrator password to continue.
+            Protected panel — sign in with an ADMIN or OPERATOR account.
           </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Username
+              Email
             </label>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="username"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-night-border bg-white dark:bg-night-elevated text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
-              required
-            />
+            <div className="relative">
+              <Mail size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="email"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                autoComplete="username"
+                placeholder="admin@samanvay.ai"
+                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-night-border bg-white dark:bg-night-elevated text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
+                required
+              />
+            </div>
           </div>
 
           <div>
@@ -91,7 +95,7 @@ export default function AdminLogin() {
             <ArrowLeft size={13} />
             Back to Citizen Portal
           </Link>
-          <span className="text-slate-400 font-mono">API: /api/admin/*</span>
+          <span className="text-slate-400 font-mono">RBAC · JWT HS256</span>
         </div>
       </div>
     </div>

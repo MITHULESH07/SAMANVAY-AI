@@ -1,31 +1,22 @@
+import { apiFetch, clearCitizenSession, getCitizenToken, setCitizenSession } from "./api";
+
+const API_ROOT = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "") + "/api";
 const ADMIN_BASE = (import.meta.env.VITE_ADMIN_API_URL || import.meta.env.VITE_API_URL || "").replace(/\/$/, "") + "/api/admin";
-const TOKEN_KEY = "samanvay_admin_token";
 
 export function getAdminToken() {
-  try {
-    return sessionStorage.getItem(TOKEN_KEY) || "";
-  } catch {
-    return "";
-  }
+  return getCitizenToken();
 }
 
-export function setAdminToken(token) {
-  try {
-    if (token) sessionStorage.setItem(TOKEN_KEY, token);
-    else sessionStorage.removeItem(TOKEN_KEY);
-  } catch { /* ignore */ }
+export function setAdminToken(token, user = null) {
+  setCitizenSession(token, user);
 }
 
 export function clearAdminToken() {
-  setAdminToken("");
+  clearCitizenSession();
 }
 
-async function adminFetch(path, options = {}) {
-  const token = getAdminToken();
-  const headers = { ...(options.headers || {}) };
-  if (token) headers.Authorization = `Bearer ${token}`;
-
-  const r = await fetch(`${ADMIN_BASE}${path}`, { ...options, headers });
+async function adminFetch(path, options = {}, base = ADMIN_BASE) {
+  const r = await apiFetch(`${base}${path}`, options);
   let data = null;
   try {
     data = await r.json();
@@ -38,37 +29,58 @@ async function adminFetch(path, options = {}) {
     err.status = 401;
     throw err;
   }
+  if (r.status === 403) {
+    const err = new Error(data?.error?.message || "Insufficient privileges for this admin resource");
+    err.status = 403;
+    throw err;
+  }
   if (!r.ok) {
     throw new Error(data?.error?.message || data?.error || `Admin request failed (HTTP ${r.status})`);
   }
   return data;
 }
 
-// ---- Admin Authentication ----
-export async function adminLogin(password, username = "admin") {
-  const data = await adminFetch("/auth/login", {
+// ---- Unified Admin/Operator Authentication ----
+export async function adminLogin(password, identifier) {
+  const r = await fetch(`${ADMIN_BASE}/auth/login`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ email: identifier, username: identifier, password }),
   });
-  if (data?.token) setAdminToken(data.token);
+  const data = await r.json();
+  if (!r.ok) {
+    const err = new Error(data?.error?.message || "Invalid credentials");
+    err.status = r.status;
+    throw err;
+  }
+  const token = data?.accessToken || data?.token;
+  if (token) setAdminToken(token, data?.user || null);
   return data;
 }
 
 export async function adminLogout() {
   try {
-    await adminFetch("/auth/logout", { method: "POST" });
+    await fetch(`${API_ROOT}/auth/logout`, {
+      method: "POST",
+      credentials: "include",
+    });
   } catch { /* ignore */ }
   clearAdminToken();
 }
 
 export async function adminCheckAuth() {
-  const token = getAdminToken();
-  if (!token) return { authenticated: false };
   try {
-    return await adminFetch("/auth/me");
-  } catch {
-    return { authenticated: false };
+    const data = await adminFetch("/auth/me");
+    return {
+      authenticated: true,
+      roles: data?.roles || [],
+      role: data?.role || "",
+      email: data?.email || "",
+      username: data?.username || "",
+    };
+  } catch (err) {
+    return { authenticated: false, status: err.status || 401 };
   }
 }
 
@@ -84,3 +96,23 @@ export async function getAdminRag() { return adminFetch("/rag"); }
 export async function getAdminProfiles() { return adminFetch("/profiles"); }
 export async function getAdminStates() { return adminFetch("/states"); }
 export async function getAdminDbStats() { return adminFetch("/db-stats"); }
+
+// ---- Admin User, Role & Audit Management (orchestrator-service /api/auth/admin/**) ----
+export async function getAdminUsers() { return adminFetch("/auth/admin/users", {}, API_ROOT); }
+export async function updateAdminUserRoles(userId, roles) {
+  return adminFetch(`/auth/admin/users/${encodeURIComponent(userId)}/roles`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ roles }),
+  }, API_ROOT);
+}
+export async function updateAdminUserStatus(userId, status) {
+  return adminFetch(`/auth/admin/users/${encodeURIComponent(userId)}/status`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  }, API_ROOT);
+}
+export async function getAdminAuditLogs(limit = 100) {
+  return adminFetch(`/auth/admin/audit-logs?limit=${encodeURIComponent(limit)}`, {}, API_ROOT);
+}

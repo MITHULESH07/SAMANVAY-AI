@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react"
 import { Navigate, Outlet } from "react-router-dom"
 import CitizenNavbar from "../components/CitizenNavbar"
-import { citizenCheckAuth, getCitizenToken } from "../services/api"
+import { citizenCheckAuth } from "../services/api"
 
 export default function CitizenLayout({ requireAuth = false }) {
-  const [status, setStatus] = useState(
-    !requireAuth ? "authenticated" : (getCitizenToken() ? "checking" : "unauthenticated")
-  )
+  const [status, setStatus] = useState(!requireAuth ? "authenticated" : "checking")
 
   useEffect(() => {
     if (!requireAuth) {
@@ -14,10 +12,6 @@ export default function CitizenLayout({ requireAuth = false }) {
       return
     }
     let active = true
-    if (!getCitizenToken()) {
-      setStatus("unauthenticated")
-      return
-    }
     citizenCheckAuth().then((res) => {
       if (!active) return
       setStatus(res?.authenticated ? "authenticated" : "unauthenticated")

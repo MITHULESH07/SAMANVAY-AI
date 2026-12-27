@@ -51,11 +51,16 @@ public class ApprovalService {
             RequestHistoryStore historyStore,
             OrchestrationEventBus eventBus,
             ExternalMcpClientService mcpClient,
-            @Value("${samanvay.gov-connector-url:http://127.0.0.1:8082}") String govUrl) {
+            @Value("${samanvay.gov-connector-url:http://127.0.0.1:8082}") String govUrl,
+            @Value("${samanvay.internal.token:${INTERNAL_SERVICE_TOKEN:}}") String internalToken) {
         this.historyStore = historyStore;
         this.eventBus = eventBus;
         this.mcpClient = mcpClient;
-        this.govClient = RestClient.builder().baseUrl(govUrl).build();
+        RestClient.Builder govBuilder = RestClient.builder().baseUrl(govUrl);
+        if (internalToken != null && !internalToken.isBlank()) {
+            govBuilder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, internalToken.trim());
+        }
+        this.govClient = govBuilder.build();
     }
 
     public Map<String, Object> buildPendingMcpPlan(CitizenProfile activeCitizen,

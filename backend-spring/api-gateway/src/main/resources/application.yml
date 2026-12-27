@@ -9,9 +9,23 @@ spring:
       globalcors:
         cors-configurations:
           '[/**]':
-            allowedOriginPatterns: "*"
-            allowedMethods: "*"
-            allowedHeaders: "*"
+            allowedOrigins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001}
+            allowedMethods:
+              - GET
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
+              - OPTIONS
+            allowedHeaders:
+              - Authorization
+              - Content-Type
+              - X-Requested-With
+              - Accept
+            exposedHeaders:
+              - X-Request-Id
+            allowCredentials: true
+            maxAge: 3600
       routes:
         - id: orchestrator-service
           uri: ${ORCHESTRATOR_SERVICE_URL:http://127.0.0.1:8081}
@@ -20,7 +34,7 @@ spring:
         - id: gov-connector-service
           uri: ${GOV_CONNECTOR_URL:http://127.0.0.1:8082}
           predicates:
-            - Path=/api/gov/**,/api/applications/**,/api/services,/api/tools,/api/schemes,/api/citizen
+            - Path=/api/gov/**,/api/applications/**,/api/services,/api/tools,/api/schemes
         - id: document-service
           uri: ${DOCUMENT_SERVICE_URL:http://127.0.0.1:8083}
           predicates:
@@ -52,3 +66,7 @@ spring:
 
 samanvay:
   frontend-dist: ${FRONTEND_DIST:../frontend/dist}
+  jwt:
+    secret: ${JWT_SECRET:}
+    issuer: ${JWT_ISSUER:samanvay-ai}
+    access-ttl-seconds: ${JWT_ACCESS_TTL_SECONDS:900}

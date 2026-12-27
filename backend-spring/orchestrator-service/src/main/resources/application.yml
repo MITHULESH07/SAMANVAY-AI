@@ -16,3 +16,23 @@ samanvay:
     aadhaar-url: ${AADHAAR_SERVICE_URL:http://127.0.0.1:8091}
     pan-url: ${PAN_SERVICE_URL:http://127.0.0.1:8092}
     voter-url: ${VOTER_ID_SERVICE_URL:http://127.0.0.1:8093}
+  jwt:
+    secret: ${JWT_SECRET:}
+    issuer: ${JWT_ISSUER:samanvay-ai}
+    access-ttl-seconds: ${JWT_ACCESS_TTL_SECONDS:900}
+    refresh-ttl-seconds: ${JWT_REFRESH_TTL_SECONDS:604800}
+    cookie-secure: ${COOKIE_SECURE:false}
+  internal:
+    token: ${INTERNAL_SERVICE_TOKEN:}
+  auth:
+    max-failed-attempts: ${AUTH_MAX_FAILED_ATTEMPTS:5}
+    lockout-minutes: ${AUTH_LOCKOUT_MINUTES:15}
+    rate-limit-per-minute: ${AUTH_RATE_LIMIT_PER_MINUTE:20}
+    cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001}
+  seed:
+    demo-citizen-password: ${DEMO_CITIZEN_PASSWORD:}
+    admin-email: ${ADMIN_EMAIL:}
+    admin-username: ${ADMIN_USERNAME:admin}
+    admin-password: ${ADMIN_PASSWORD:}
+    operator-email: ${OPERATOR_EMAIL:}
+    operator-password: ${OPERATOR_PASSWORD:}

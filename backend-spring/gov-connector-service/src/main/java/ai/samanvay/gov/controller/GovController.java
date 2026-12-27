@@ -62,16 +62,38 @@ public class GovController {
     }
 
     @GetMapping("/api/applications")
-    public List<Map<String, Object>> getApplications() {
-        return store.getApplications();
+    public List<Map<String, Object>> getApplications(jakarta.servlet.http.HttpServletRequest request) {
+        Object internal = request.getAttribute(ai.samanvay.common.security.SecurityConstants.ATTR_INTERNAL_CALL);
+        Object pObj = request.getAttribute(ai.samanvay.common.security.SecurityConstants.ATTR_AUTH_PRINCIPAL);
+        if (Boolean.TRUE.equals(internal)) {
+            return store.getApplications();
+        }
+        if (pObj instanceof ai.samanvay.common.security.AuthPrincipal p) {
+            if (p.isAdmin() || p.isOperator()) {
+                return store.getApplications();
+            }
+            return store.getApplications().stream()
+                    .filter(a -> p.isOwner(String.valueOf(a.get("citizenId"))))
+                    .toList();
+        }
+        return List.of();
     }
 
     @GetMapping("/api/applications/{id}")
-    public ResponseEntity<?> getApplicationById(@PathVariable String id) {
+    public ResponseEntity<?> getApplicationById(@PathVariable String id, jakarta.servlet.http.HttpServletRequest request) {
         Map<String, Object> app = store.getApplicationById(id);
         if (app == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("success", false, "error", Map.of("code", "NOT_FOUND", "message", "Application not found")));
+        }
+        Object internal = request.getAttribute(ai.samanvay.common.security.SecurityConstants.ATTR_INTERNAL_CALL);
+        Object pObj = request.getAttribute(ai.samanvay.common.security.SecurityConstants.ATTR_AUTH_PRINCIPAL);
+        if (!Boolean.TRUE.equals(internal)) {
+            if (!(pObj instanceof ai.samanvay.common.security.AuthPrincipal p)
+                    || (!p.isAdmin() && !p.isOperator() && !p.isOwner(String.valueOf(app.get("citizenId"))))) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.of("success", false, "error", Map.of("code", "FORBIDDEN", "message", "Not authorized to view this application.")));
+            }
         }
         return ResponseEntity.ok(app);
     }

@@ -42,11 +42,14 @@ public class ExternalMcpClientService {
     private final Map<String, ServerSpec> servers = new LinkedHashMap<>();
     private final Map<String, RestClient> clients = new LinkedHashMap<>();
     private final AtomicInteger rpcId = new AtomicInteger(1);
+    private final String internalToken;
 
     public ExternalMcpClientService(
             @Value("${samanvay.mcp.aadhaar-url:http://127.0.0.1:8091}") String aadhaarUrl,
             @Value("${samanvay.mcp.pan-url:http://127.0.0.1:8092}") String panUrl,
-            @Value("${samanvay.mcp.voter-url:http://127.0.0.1:8093}") String voterUrl) {
+            @Value("${samanvay.mcp.voter-url:http://127.0.0.1:8093}") String voterUrl,
+            @Value("${samanvay.internal.token:${INTERNAL_SERVICE_TOKEN:}}") String internalToken) {
+        this.internalToken = internalToken != null ? internalToken.trim() : "";
         register(new ServerSpec("aadhaar", "Aadhaar MCP Server", aadhaarUrl, "Simulated UIDAI Aadhaar API & MCP Server"));
         register(new ServerSpec("pan", "PAN MCP Server", panUrl, "Simulated NSDL/Income Tax PAN API & MCP Server"));
         register(new ServerSpec("voter", "Voter ID MCP Server", voterUrl, "Simulated Election Commission EPIC API & MCP Server"));
@@ -56,7 +59,11 @@ public class ExternalMcpClientService {
         String normalized = spec.baseUrl().replaceAll("/+$", "");
         ServerSpec clean = new ServerSpec(spec.key(), spec.name(), normalized, spec.description());
         servers.put(clean.key(), clean);
-        clients.put(clean.key(), RestClient.builder().baseUrl(normalized).build());
+        RestClient.Builder builder = RestClient.builder().baseUrl(normalized);
+        if (!internalToken.isBlank()) {
+            builder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, internalToken);
+        }
+        clients.put(clean.key(), builder.build());
     }
 
     public boolean isExternalIdTool(String toolOrAction) {
