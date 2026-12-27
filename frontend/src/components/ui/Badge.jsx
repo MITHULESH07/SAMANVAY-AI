@@ -2,13 +2,15 @@ import { cn } from "../../utils/cn"
 
 const TONES = {
   success:
-    "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/80",
+    "bg-emerald-50 dark:bg-emerald-950/50 text-[#15803D] dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/80",
   warning:
-    "bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/80",
+    "bg-orange-50 dark:bg-orange-950/50 text-[#EA580C] dark:text-orange-300 border-orange-200 dark:border-orange-800/80",
+  accent:
+    "bg-orange-50 dark:bg-orange-950/50 text-[#EA580C] dark:text-orange-300 border-orange-200 dark:border-orange-800/80",
   error:
     "bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/80",
   info:
-    "bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800/80",
+    "bg-blue-50 dark:bg-blue-950/50 text-[#1A56DB] dark:text-blue-300 border-blue-200 dark:border-blue-800/80",
   admin:
     "bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-800/80",
   teal:
@@ -18,10 +20,11 @@ const TONES = {
 }
 
 const DOT_TONES = {
-  success: "bg-emerald-500",
-  warning: "bg-amber-500",
+  success: "bg-[#15803D]",
+  warning: "bg-[#F97316]",
+  accent: "bg-[#EA580C]",
   error: "bg-rose-500",
-  info: "bg-blue-500",
+  info: "bg-[#1A56DB]",
   admin: "bg-violet-500",
   teal: "bg-teal-500",
   neutral: "bg-slate-400",

@@ -36,6 +36,7 @@ public class OrchestratorService {
     private final AiPlannerService aiPlanner;
     private final ApprovalService approvalService;
     private final ExternalMcpClientService mcpClient;
+    private final SafetyAndDocumentGateService safetyGate;
     private final OrchestrationEventBus eventBus;
     private final RequestHistoryStore historyStore;
     private final SamanvayDatabaseService databaseService;
@@ -46,6 +47,7 @@ public class OrchestratorService {
             AiPlannerService aiPlanner,
             ApprovalService approvalService,
             ExternalMcpClientService mcpClient,
+            SafetyAndDocumentGateService safetyGate,
             OrchestrationEventBus eventBus,
             RequestHistoryStore historyStore,
             SamanvayDatabaseService databaseService,
@@ -54,6 +56,7 @@ public class OrchestratorService {
         this.aiPlanner = aiPlanner;
         this.approvalService = approvalService;
         this.mcpClient = mcpClient;
+        this.safetyGate = safetyGate;
         this.eventBus = eventBus;
         this.historyStore = historyStore;
         this.databaseService = databaseService;
@@ -63,12 +66,21 @@ public class OrchestratorService {
 
     @Async
     public void startOrchestrationAsync(String query, String requestId, Map<String, Object> citizenOverride) {
+        startOrchestrationAsync(query, requestId, citizenOverride, List.of());
+    }
+
+    @Async
+    public void startOrchestrationAsync(String query, String requestId, Map<String, Object> citizenOverride, List<String> providedDocuments) {
         try {
-            orchestrate(query, requestId, citizenOverride);
+            orchestrate(query, requestId, citizenOverride, providedDocuments);
         } catch (Exception ignored) {}
     }
 
     public Map<String, Object> orchestrate(String query, String providedRequestId, Map<String, Object> citizenOverride) {
+        return orchestrate(query, providedRequestId, citizenOverride, List.of());
+    }
+
+    public Map<String, Object> orchestrate(String query, String providedRequestId, Map<String, Object> citizenOverride, List<String> providedDocuments) {
         String requestId = (providedRequestId != null && !providedRequestId.isBlank()) ? providedRequestId : IdGenerator.genRequestId();
         CitizenProfile activeCitizen = CitizenProfile.resolveActiveCitizen(citizenOverride);
         try {
@@ -135,6 +147,91 @@ public class OrchestratorService {
             state.log("Orchestrator started (" + requestId + ")");
             state.log("Planner: intent=" + plan.getIntent() + ", city=" + city + ", " + plan.getTasks().size() + " tasks");
 
+            // ---- STAGE 1: AI SAFETY & EXECUTABILITY ANALYSIS ----
+            List<String> plannedActions = plan.getTasks().stream().map(PlanModels.PlanTask::getAction).toList();
+            SafetyAndDocumentGateService.SafetyReport safety = safetyGate.analyzeSafety(query, plannedActions);
+            state.safetyReport = safety;
+            state.log("Safety Check: safe=" + safety.safe() + ", executableByAi=" + safety.executableByAi() + ", risk=" + safety.riskLevel());
+            eventBus.emitEvent(requestId, Map.of(
+                    "type", "safety_analysis_completed",
+                    "requestId", requestId,
+                    "safe", safety.safe(),
+                    "executableByAi", safety.executableByAi(),
+                    "riskLevel", safety.riskLevel(),
+                    "summary", safety.summary(),
+                    "flags", safety.flags(),
+                    "status", (safety.safe() && safety.executableByAi()) ? "PASSED" : "BLOCKED"
+            ));
+
+            if (!safety.safe() || !safety.executableByAi()) {
+                long durationMs = System.currentTimeMillis() - orchStart;
+                Map<String, Object> blockedResult = new LinkedHashMap<>();
+                blockedResult.put("success", true);
+                blockedResult.put("requestId", requestId);
+                blockedResult.put("status", "BLOCKED_BY_SAFETY");
+                blockedResult.put("request", Map.of("text", query, "city", city));
+                blockedResult.put("citizen", activeCitizen);
+                blockedResult.put("safetyAnalysis", safety);
+                blockedResult.put("plan", Map.of("intent", plan.getIntent(), "entities", plan.getEntities(), "tasks", plan.getTasks(), "plannerMeta", plan.getPlannerMeta()));
+                blockedResult.put("agentActivities", state.agentActivities);
+                blockedResult.put("summary", Map.of("message", "⛔ " + safety.summary(), "completed", 0, "pending", 0, "failed", List.of(safety.summary()), "nextSteps", List.of(safety.summary()), "intent", plan.getIntent(), "city", city));
+                blockedResult.put("durationMs", durationMs);
+                blockedResult.put("timestamp", IdGenerator.nowIso());
+                historyStore.addRequest(blockedResult);
+                eventBus.emitEvent(requestId, Map.of("type", "orchestration_completed", "requestId", requestId, "status", "BLOCKED_BY_SAFETY", "durationMs", durationMs, "result", blockedResult, "summary", blockedResult.get("summary")));
+                eventBus.cleanup(requestId, 120000L);
+                return blockedResult;
+            }
+
+            // ---- STAGE 2: OFFICIAL DOCUMENT AVAILABILITY CHECK (Aadhaar / PAN / Voter ID) ----
+            List<SafetyAndDocumentGateService.DocumentCheckReport> docChecks = new ArrayList<>();
+            List<String> allMissing = new ArrayList<>();
+            for (String act : plannedActions) {
+                if (mcpClient.isMutatingTool(act)) {
+                    SafetyAndDocumentGateService.DocumentCheckReport chk = safetyGate.checkDocuments(query, act, providedDocuments);
+                    docChecks.add(chk);
+                    state.log("Document Check (" + act + "): ready=" + chk.ready() + " — " + chk.message());
+                    if (!chk.ready()) {
+                        allMissing.addAll(chk.missingCategories());
+                    }
+                }
+            }
+            if (!docChecks.isEmpty()) {
+                boolean allReady = allMissing.isEmpty();
+                eventBus.emitEvent(requestId, Map.of(
+                        "type", "document_readiness_checked",
+                        "requestId", requestId,
+                        "ready", allReady,
+                        "checks", docChecks,
+                        "missingDocuments", allMissing,
+                        "status", allReady ? "READY" : "DOCUMENTS_REQUIRED"
+                ));
+                if (!allReady) {
+                    long durationMs = System.currentTimeMillis() - orchStart;
+                    String msg = "Cannot execute yet: missing required official document(s): " + String.join("; ", allMissing) + ".";
+                    List<String> nextSteps = docChecks.stream().filter(c -> !c.ready()).map(SafetyAndDocumentGateService.DocumentCheckReport::message).toList();
+                    Map<String, Object> docResult = new LinkedHashMap<>();
+                    docResult.put("success", true);
+                    docResult.put("requestId", requestId);
+                    docResult.put("status", "DOCUMENTS_REQUIRED");
+                    docResult.put("request", Map.of("text", query, "city", city));
+                    docResult.put("citizen", activeCitizen);
+                    docResult.put("safetyAnalysis", safety);
+                    docResult.put("documentChecks", docChecks);
+                    docResult.put("missingDocuments", allMissing);
+                    docResult.put("plan", Map.of("intent", plan.getIntent(), "entities", plan.getEntities(), "tasks", plan.getTasks(), "plannerMeta", plan.getPlannerMeta()));
+                    docResult.put("agentActivities", state.agentActivities);
+                    docResult.put("summary", Map.of("message", "📄 " + msg, "completed", 0, "pending", allMissing.size(), "failed", List.of(), "nextSteps", nextSteps, "intent", plan.getIntent(), "city", city));
+                    docResult.put("durationMs", durationMs);
+                    docResult.put("timestamp", IdGenerator.nowIso());
+                    historyStore.addRequest(docResult);
+                    eventBus.emitEvent(requestId, Map.of("type", "orchestration_completed", "requestId", requestId, "status", "DOCUMENTS_REQUIRED", "durationMs", durationMs, "result", docResult, "summary", docResult.get("summary")));
+                    eventBus.cleanup(requestId, 120000L);
+                    return docResult;
+                }
+            }
+            state.documentChecks = docChecks;
+
             List<String> executionOrder = runDependencyScheduler(plan.getTasks(), state);
             state.log("Execution order: " + String.join(" -> ", executionOrder));
             state.log("Orchestration completed");
@@ -196,6 +293,8 @@ public class OrchestratorService {
             result.put("taskResults", state.taskResults);
             result.put("knowledge", state.knowledgeResponse);
             result.put("summary", summary);
+            result.put("safetyAnalysis", state.safetyReport);
+            result.put("documentChecks", state.documentChecks);
             result.put("durationMs", durationMs);
             result.put("timestamp", IdGenerator.nowIso());
 
@@ -788,6 +887,8 @@ public class OrchestratorService {
         boolean identityOk = false;
         Map<String, Object> pendingIncome = null;
         final List<Map<String, Object>> pendingMcpActions = new ArrayList<>();
+        SafetyAndDocumentGateService.SafetyReport safetyReport = null;
+        List<SafetyAndDocumentGateService.DocumentCheckReport> documentChecks = List.of();
 
         ExecutionState(String requestId, String query, String city, String planId, CitizenProfile activeCitizen) {
             this.requestId = requestId;

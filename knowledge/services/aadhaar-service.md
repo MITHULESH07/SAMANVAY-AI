@@ -1,28 +1,44 @@
-# Aadhaar Service Guide (Simulated / Demo)
+# Aadhaar Service Guide (UIDAI Official Document Requirements — Simulated Demo)
 
-> **DISCLAIMER: DEMO / SYNTHETIC CONTENT** — This document is simulated prototype material for Samanvay AI and does not represent official UIDAI regulations.
+> Sources: UIDAI supporting document guidelines (`livemint`, `s3waas.gov.in`, `vikaspedia.in`, `bajajfinserv.in`). All API executions in Samanvay AI are simulated.
 
-## Available Actions (via Aadhaar MCP Server `:8091`)
-- **`aadhaar_lookup`** (Read-Only): Retrieve the citizen's masked Aadhaar record (`XXXX-XXXX-4821`), status, address, and linked mobile.
-- **`aadhaar_apply`** (Requires User Approval): Submit a new Aadhaar enrolment application (`UID-APP-XXXX`).
-- **`aadhaar_update`** (Requires User Approval): Update demographic details — name, address, city, state, pincode, mobile number, or email (`UID-UPD-XXXX`).
-- **`aadhaar_status`** (Read-Only): Track an existing Aadhaar application by `applicationId`.
+## Available Actions (Aadhaar MCP Server `:8091`)
+- **`aadhaar_lookup`** (Read-Only) — Retrieve masked Aadhaar record (`XXXX-XXXX-4821`).
+- **`aadhaar_apply`** (Requires Safety Check + Docs + Approval) — New Aadhaar enrolment (`UID-APP-XXXX`).
+- **`aadhaar_update`** (Requires Safety Check + Docs + Approval) — Demographic update (`UID-UPD-XXXX`): name, address, DOB, mobile, email.
+- **`aadhaar_status`** (Read-Only) — Track application status.
 
-## Required Documents
-### New Aadhaar Enrolment (`aadhaar_apply`)
-- Proof of Identity (Birth Certificate, Passport, or Voter ID)
-- Proof of Address (Electricity/Utility Bill, Rent Agreement, or Bank Passbook)
-- Proof of Date of Birth
-- Active Mobile Number for OTP verification
+## Official Supporting Documents Required
 
-### Aadhaar Demographic Update (`aadhaar_update`)
-- Existing Aadhaar Number (masked)
-- Supporting proof for the updated field (e.g., Utility Bill or Rent Agreement for address change)
-- Registered mobile number
+### 1. Proof of Identity (PoI) — Required for **New Enrolment** & **Name Updates**
+Must contain applicant's **Name and Photograph** (for name change, document must show the **new name**):
+- Indian Passport
+- PAN Card / e-PAN
+- Voter ID / e-Voter ID
+- Driving Licence
+- Government / PSU Photo ID Card
+- NREGA / MGNREGA Job Card, Pensioner Photo Card, CGHS/ECHS/ESIC Card
+- School Leaving Certificate (SLC) / Marksheet from recognized board
+- Certificate of Identity by MP/MLA/MLC/Municipal Councillor/Gazetted Officer (UIDAI standard format)
+- **For Name Change specifically:** Marriage Certificate, Divorce Decree, or Official Gazette Notification
 
-## Approval Policy
-All write operations (`aadhaar_apply`, `aadhaar_update`) are **never** executed automatically. Samanvay AI stages a detailed execution plan and invokes the Aadhaar MCP Server only after explicit citizen approval.
+### 2. Proof of Address (PoA) — Required for **New Enrolment** & **Address Updates**
+- Indian Passport, Voter ID, Driving Licence, Ration Card
+- Bank Statement / Passbook or Post Office Account Statement
+- Electricity, Water, or Gas Bill (**not older than 3 months**)
+- Property Tax Receipt (not older than 1 year) or Credit Card Statement (≤ 3 months)
+- Central/State Govt. Accommodation Allotment Letter (≤ 3 years)
+- Certificate of Address by MP/MLA/MLC/Gazetted Officer/Tehsildar (UIDAI format)
 
-## Processing Timeline (Simulated)
-- Immediate acknowledgement with application ID (`UID-APP-*` or `UID-UPD-*`)
-- Biometric / document verification status tracked via `aadhaar_status`
+### 3. Proof of Date of Birth (PoB) — Required for **New Enrolment** & **DOB Updates**
+- Birth Certificate
+- Indian Passport
+- Marksheet / Certificate from recognized board or university
+- PAN Card
+- PPO / CGHS Photo Card or Gazetted Officer DOB Certificate (UIDAI format)
+
+### 4. Mobile / Email Update
+- No document upload required (requires existing Aadhaar + OTP verification on registered/new mobile).
+
+### 5. NOT Executable by AI
+- **Biometric updates** (fingerprint, iris scan, live photograph) require an in-person visit to an Aadhaar Seva Kendra.

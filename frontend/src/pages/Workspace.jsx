@@ -45,7 +45,7 @@ const CITIZEN_STEPS = [
 export default function Workspace() {
   const query =
     localStorage.getItem("samanvay_query") ||
-    "I moved to Chennai and want to update my address, apply for an income certificate and check what schemes I am eligible for."
+    "Update my address to Bengaluru in my Aadhaar, PAN card, and Voter ID."
   const [profile] = useState(() => getCitizenProfile())
   const [addressSyncNote, setAddressSyncNote] = useState(null)
   const nav = useNavigate()
@@ -510,7 +510,7 @@ export default function Workspace() {
                   Prepared Service Application
                 </div>
                 <div className="font-bold text-base text-[#0f2140] dark:text-white mt-0.5">
-                  {review.service || "Income Certificate"}
+                  {review.service || "ID Service Application"}
                 </div>
               </div>
 

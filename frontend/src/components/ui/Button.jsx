@@ -3,13 +3,17 @@ import { cn } from "../../utils/cn"
 
 const VARIANTS = {
   primary:
-    "bg-[#0f2140] dark:bg-blue-600 text-white hover:bg-[#1a3a5c] dark:hover:bg-blue-500 shadow-sm",
+    "bg-[#1A56DB] dark:bg-blue-600 text-white hover:bg-[#1E40AF] dark:hover:bg-blue-500 shadow-sm",
+  accent:
+    "bg-[#EA580C] text-white hover:bg-[#C2410C] shadow-sm",
+  success:
+    "bg-[#15803D] text-white hover:bg-[#166534] shadow-sm",
   admin:
     "bg-violet-700 dark:bg-violet-600 text-white hover:bg-violet-800 dark:hover:bg-violet-500 shadow-sm",
   secondary:
-    "bg-white dark:bg-night-elevated text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-night-border hover:bg-slate-50 dark:hover:bg-slate-800 shadow-sm",
+    "bg-white dark:bg-night-elevated text-[#0F172A] dark:text-slate-100 border border-slate-200 dark:border-night-border hover:bg-slate-50 dark:hover:bg-slate-800 shadow-sm",
   outline:
-    "bg-transparent text-[#0f2140] dark:text-slate-100 border-2 border-[#0f2140] dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-night-elevated",
+    "bg-transparent text-[#1A56DB] dark:text-blue-400 border-2 border-[#1A56DB] dark:border-blue-500 hover:bg-blue-50 dark:hover:bg-night-elevated",
   ghost:
     "bg-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-night-elevated",
   danger:
@@ -40,7 +44,7 @@ export default function Button({
       type={type}
       disabled={disabled || loading}
       className={cn(
-        "inline-flex items-center justify-center transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-night-bg active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none",
+        "inline-flex items-center justify-center transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A56DB] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-night-bg active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none",
         VARIANTS[variant] || VARIANTS.primary,
         SIZES[size] || SIZES.md,
         className

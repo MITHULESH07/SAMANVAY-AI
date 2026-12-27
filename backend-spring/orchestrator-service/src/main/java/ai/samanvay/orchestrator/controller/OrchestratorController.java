@@ -66,8 +66,14 @@ public class OrchestratorController {
                     .body(Map.of("success", false, "error", Map.of("code", "INVALID_INPUT", "message", "query (string) required")));
         }
         Map<String, Object> citizenOverride = body.get("citizen") instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
+        List<String> providedDocuments = List.of();
+        Object docsObj = body.get("documents") != null ? body.get("documents")
+                : (body.get("providedDocuments") != null ? body.get("providedDocuments") : body.get("uploadedDocuments"));
+        if (docsObj instanceof List<?> rawList) {
+            providedDocuments = rawList.stream().filter(java.util.Objects::nonNull).map(String::valueOf).toList();
+        }
         String requestId = IdGenerator.genRequestId();
-        orchestratorService.startOrchestrationAsync(query, requestId, citizenOverride);
+        orchestratorService.startOrchestrationAsync(query, requestId, citizenOverride, providedDocuments);
         return ResponseEntity.ok(Map.of("success", true, "requestId", requestId, "status", "RUNNING"));
     }
 

@@ -24,44 +24,44 @@ import { cn } from "../utils/cn"
 
 const QUICK_PROMPTS = [
   {
-    label: "Income Certificate",
-    prompt: "I want to apply for an income certificate and know which documents are required.",
+    label: "Apply for Aadhaar",
+    prompt: "I want to apply for a new Aadhaar card.",
   },
   {
-    label: "Address Update",
-    prompt: "I moved to Chennai and want to update my address across my government records.",
+    label: "Update PAN Card",
+    prompt: "I want to update my address on my PAN card to Bengaluru.",
   },
   {
-    label: "Scheme Eligibility",
-    prompt: "Check which government welfare schemes I am eligible for based on my profile.",
+    label: "Update Voter ID",
+    prompt: "I moved to Chennai and want to update my Voter ID (EPIC) address.",
   },
   {
-    label: "Full Relocation Flow",
+    label: "Update All 3 IDs",
     prompt:
-      "I moved to Chennai, want to update my address, apply for an income certificate, and check which schemes I am eligible for.",
+      "Update my address to Bengaluru in my Aadhaar, PAN card, and Voter ID.",
   },
 ]
 
 const CAPABILITIES = [
   {
-    title: "Certificates",
+    title: "Aadhaar Service",
     icon: FileCheck,
-    desc: "Prepare and submit income and revenue certificates with zero re-typing.",
-    prompt: "I want to apply for an income certificate.",
+    desc: "Apply for a new Aadhaar or update your address, mobile, or email via UIDAI MCP.",
+    prompt: "I want to apply for a new Aadhaar card.",
     tone: "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50",
   },
   {
-    title: "Address & Identity",
+    title: "PAN Card Service",
     icon: MapPin,
-    desc: "Coordinate address updates and verify your citizen details automatically.",
-    prompt: "I moved to Chennai and want to update my address.",
+    desc: "Submit Form 49A or update demographic details on your PAN card via NSDL MCP.",
+    prompt: "I want to update my PAN card details.",
     tone: "text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50",
   },
   {
-    title: "Government Schemes",
+    title: "Voter ID (EPIC)",
     icon: BadgeCheck,
-    desc: "Discover welfare schemes matched directly to your citizen profile.",
-    prompt: "Which government schemes am I eligible for?",
+    desc: "Register for a new Voter ID (Form 6) or shift constituency (Form 8) via EPIC MCP.",
+    prompt: "I want to apply for a new Voter ID card.",
     tone: "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50",
   },
   {
@@ -88,12 +88,12 @@ export default function Home() {
   if (!profile) return <CitizenProfile mode="create" />
 
   const placeholder =
-    "Example: I moved to Chennai, want to update my address, apply for an income certificate, and check which schemes I am eligible for."
+    "Example: Update my address to Bengaluru in my Aadhaar, PAN card, and Voter ID."
 
   const submitQuery = (text) => {
     const q =
       (text ?? query).trim() ||
-      "I moved to Chennai and want to update my address, apply for an income certificate and check what schemes I am eligible for."
+      "Update my address to Bengaluru in my Aadhaar, PAN card, and Voter ID."
     localStorage.setItem("samanvay_query", q)
     const snap = toCitizenPayload(getCitizenProfile())
     if (snap) localStorage.setItem("samanvay_citizen_snapshot", JSON.stringify(snap))

@@ -48,20 +48,21 @@ export default function CitizenNavbar() {
   }
 
   return (
-    <header className="sticky top-0 z-50 bg-white/80 dark:bg-night-surface/85 backdrop-blur-lg border-b border-slate-200/80 dark:border-night-border">
+    <header className="sticky top-0 z-50 bg-white/95 dark:bg-night-surface/90 backdrop-blur-lg border-b border-slate-200/80 dark:border-night-border">
+      <div className="india-accent-bar w-full" aria-hidden="true" />
       <div className="max-w-7xl mx-auto flex items-center justify-between px-4 md:px-6 h-16 gap-3">
         <Link
           to={isLanding ? "/" : "/citizen"}
-          className="flex items-center gap-3 shrink-0 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-xl"
+          className="flex items-center gap-3 shrink-0 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A56DB] rounded-xl"
         >
-          <div className="w-9 h-9 bg-gradient-to-br from-[#0f2140] to-blue-700 dark:from-blue-500 dark:to-indigo-600 rounded-xl flex items-center justify-center text-white font-bold text-sm shadow-sm transition-transform group-hover:scale-105">
+          <div className="w-9 h-9 bg-gradient-to-br from-[#1A56DB] to-[#1E40AF] dark:from-blue-500 dark:to-blue-700 rounded-xl flex items-center justify-center text-white font-bold text-sm shadow-sm transition-transform group-hover:scale-105">
             <Sparkles size={17} />
           </div>
           <div className="leading-tight">
-            <div className="font-bold text-[15px] tracking-tight text-[#0f2140] dark:text-white">
+            <div className="font-bold text-[15px] tracking-tight text-[#0F172A] dark:text-white">
               Samanvay AI
             </div>
-            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tracking-[0.14em] uppercase">
+            <div className="text-[10px] font-semibold text-[#EA580C] dark:text-orange-400 tracking-[0.14em] uppercase">
               Citizen Services
             </div>
           </div>
@@ -78,8 +79,8 @@ export default function CitizenNavbar() {
                   className={cn(
                     "flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
                     active
-                      ? "bg-[#0f2140] dark:bg-blue-600 text-white shadow-sm"
-                      : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70"
+                      ? "bg-[#1A56DB] dark:bg-blue-600 text-white shadow-sm"
+                      : "text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white hover:bg-white/80 dark:hover:bg-slate-800/70"
                   )}
                 >
                   <l.icon size={13} />

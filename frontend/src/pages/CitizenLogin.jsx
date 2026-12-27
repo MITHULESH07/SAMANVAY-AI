@@ -37,10 +37,10 @@ export default function CitizenLogin() {
     <div className="min-h-screen flex items-center justify-center bg-[#f8fafc] dark:bg-night-bg px-4 py-10">
       <div className="w-full max-w-md bg-white dark:bg-night-surface border border-slate-200 dark:border-night-border rounded-3xl shadow-soft p-8">
         <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0f2140] to-blue-700 flex items-center justify-center text-white shadow-sm mb-3">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#1A56DB] to-[#1E40AF] flex items-center justify-center text-white shadow-sm mb-3">
             <Sparkles size={22} />
           </div>
-          <h1 className="text-xl font-bold text-[#0f2140] dark:text-white">
+          <h1 className="text-xl font-bold text-[#0F172A] dark:text-white">
             {mode === "login" ? "Citizen Sign In" : "Create Citizen Account"}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -166,15 +166,15 @@ export default function CitizenLogin() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 rounded-xl bg-[#0f2140] hover:bg-[#1a3a5c] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+            className="w-full py-2.5 rounded-xl bg-[#1A56DB] hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold transition-colors shadow-sm"
           >
             {loading ? "Please wait..." : mode === "login" ? "Sign In" : "Create Account & Sign In"}
           </button>
         </form>
 
         {mode === "login" && (
-          <div className="mt-4 p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 text-[11px] text-slate-600 dark:text-slate-300">
-            <div className="font-semibold text-blue-700 dark:text-blue-300 mb-0.5">Demo Account</div>
+          <div className="mt-4 p-3 rounded-xl bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-900/50 border-l-4 border-l-[#EA580C] text-[11px] text-[#0F172A] dark:text-slate-300">
+            <div className="font-semibold text-[#EA580C] dark:text-orange-300 mb-0.5">Demo Account</div>
             <div>Email: <span className="font-mono">aarav.s.demo@samanvay.ai</span></div>
             <div>Password: <span className="font-mono">password123</span></div>
           </div>

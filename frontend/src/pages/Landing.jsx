@@ -31,9 +31,9 @@ export default function Landing() {
           <Badge tone="info" dot pulse className="px-3.5 py-1 tracking-[0.14em] uppercase">
             Samanvay AI • Spring Boot Microservices
           </Badge>
-          <h1 className="mt-6 text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-[#0f2140] dark:text-white leading-[1.08]">
+          <h1 className="mt-6 text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-[#0F172A] dark:text-white leading-[1.08]">
             One intelligent gateway for{" "}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-400 dark:to-violet-400">
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#1A56DB] to-[#1E40AF] dark:from-blue-400 dark:to-orange-400">
               government services.
             </span>
           </h1>
@@ -57,14 +57,14 @@ export default function Landing() {
 
         {/* Citizen Portal entry card */}
         <div className="mt-12 max-w-xl mx-auto">
-          <div className="group bg-white dark:bg-night-surface border border-slate-200/90 dark:border-night-border rounded-3xl p-7 sm:p-8 shadow-soft hover:shadow-glow transition-all duration-300 flex flex-col">
+          <div className="group bg-white dark:bg-night-surface border border-slate-200/90 border-t-4 border-t-[#EA580C] dark:border-night-border rounded-3xl p-7 sm:p-8 shadow-soft hover:shadow-glow transition-all duration-300 flex flex-col">
             <div className="flex items-center justify-between">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0f2140] to-blue-700 text-white flex items-center justify-center shadow-sm">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#1A56DB] to-[#1E40AF] text-white flex items-center justify-center shadow-sm">
                 <MessagesSquare size={22} />
               </div>
               <Badge tone="success" dot>Citizen Portal</Badge>
             </div>
-            <h2 className="mt-5 text-2xl font-bold tracking-tight text-[#0f2140] dark:text-white">
+            <h2 className="mt-5 text-2xl font-bold tracking-tight text-[#0F172A] dark:text-white">
               Citizen Portal
             </h2>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -77,14 +77,14 @@ export default function Landing() {
                 "Drag-and-drop document verification & PDF knowledge search",
               ].map((item) => (
                 <li key={item} className="flex items-start gap-2">
-                  <CheckCircle2 size={15} className="text-emerald-500 shrink-0 mt-0.5" />
+                  <CheckCircle2 size={15} className="text-[#15803D] shrink-0 mt-0.5" />
                   <span>{item}</span>
                 </li>
               ))}
             </ul>
             <Link
               to="/citizen"
-              className="mt-7 inline-flex items-center justify-center gap-2 bg-[#0f2140] dark:bg-blue-600 text-white px-5 py-3.5 rounded-xl text-sm font-semibold hover:bg-[#1a3a5c] dark:hover:bg-blue-500 transition-all shadow-sm group-hover:gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="mt-7 inline-flex items-center justify-center gap-2 bg-[#1A56DB] dark:bg-blue-600 text-white px-5 py-3.5 rounded-xl text-sm font-semibold hover:bg-[#1E40AF] dark:hover:bg-blue-500 transition-all shadow-sm group-hover:gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A56DB]"
             >
               Enter Citizen Portal
               <ArrowRight size={16} />

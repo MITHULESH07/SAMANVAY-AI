@@ -1,28 +1,28 @@
-# PAN Service Guide (Simulated / Demo)
+# PAN Service Guide (Income Tax / Protean Official Document Requirements — Simulated Demo)
 
-> **DISCLAIMER: DEMO / SYNTHETIC CONTENT** — This document is simulated prototype material for Samanvay AI and does not represent official Income Tax Department / NSDL regulations.
+> Sources: Protean (NSDL) & Income Tax India official guidelines (`proteantech.in`, `incometaxindia.gov.in`). All API executions in Samanvay AI are simulated.
 
-## Available Actions (via PAN MCP Server `:8092`)
-- **`pan_lookup`** (Read-Only): Retrieve the citizen's PAN record (`ABCPS4821K`), Aadhaar link status, and demographic details.
-- **`pan_apply`** (Requires User Approval): Submit a new Form 49A PAN card application (`PAN-APP-XXXX`).
-- **`pan_update`** (Requires User Approval): Request correction or update of name, date of birth, address, city, state, pincode, mobile, or email (`PAN-UPD-XXXX`).
-- **`pan_status`** (Read-Only): Track an existing PAN application by `applicationId`.
+## Available Actions (PAN MCP Server `:8092`)
+- **`pan_lookup`** (Read-Only) — Retrieve PAN record (`ABCPS4821K`).
+- **`pan_apply`** (Requires Safety Check + Docs + Approval) — New PAN application Form 49A (`PAN-APP-XXXX`).
+- **`pan_update`** (Requires Safety Check + Docs + Approval) — PAN correction/update (`PAN-UPD-XXXX`): name, DOB, address.
+- **`pan_status`** (Read-Only) — Track application status.
 
-## Required Documents
-### New PAN Card (`pan_apply`)
-- Masked Aadhaar Card (for e-KYC verification)
-- Proof of Date of Birth
-- Passport-size Photograph
-- Active Mobile Number & Email Address
+## Official Supporting Documents Required
 
-### PAN Card Update / Correction (`pan_update`)
-- Existing PAN Number
-- Masked Aadhaar Card
-- Supporting proof for the field being corrected (Gazette notification for name change, utility bill for address update)
+### 1. New PAN Card — Form 49A (`pan_apply`)
+- **Proof of Identity (PoI):** Aadhaar Card (preferred — enables paperless e-KYC), Voter ID, Driving Licence, Indian Passport, or Govt/PSU Photo ID.
+- **Proof of Address (PoA):** Aadhaar Card, Voter ID, Driving Licence, Passport, Utility Bill / Broadband Bill (≤ 3 months), Bank Statement / Post Office Passbook, or Rent/Lease Agreement.
+- **Proof of Date of Birth (PoB):** Aadhaar Card, Birth Certificate, Matriculation/SSLC Certificate, Passport, or Driving Licence.
+- *Note:* Quoting Aadhaar is mandatory for individual Indian citizens.
 
-## Approval Policy
-All write operations (`pan_apply`, `pan_update`) are staged for citizen review (`READY_FOR_REVIEW`). Samanvay AI invokes the PAN MCP Server only after explicit approval.
+### 2. PAN Name Update / Correction (`pan_update` — Name)
+- **Minor correction (spelling / initials):** Proof of Identity showing the correct name.
+- **Name change due to marriage:** Marriage Certificate, Marriage Invitation Card, Passport showing spouse's name, or Gazetted Officer Certificate (Annexure-A).
+- **Major / full name change:** Official Gazette Notification + Original Gazetted Officer Certificate (Annexure-A).
 
-## Processing Timeline (Simulated)
-- Immediate acknowledgement with application ID (`PAN-APP-*` or `PAN-UPD-*`)
-- NSDL verification status tracked via `pan_status`
+### 3. PAN DOB Update (`pan_update` — DOB)
+- Birth Certificate, Matriculation/School Leaving Certificate, Passport, or Aadhaar Card with correct DOB.
+
+### 4. PAN Address Update (`pan_update` — Address)
+- Any valid PoA (Utility Bill ≤ 3 months, Bank Statement, Passport, Voter ID, or Aadhaar Card via e-KYC).

@@ -25,9 +25,7 @@ public class MockDataStore {
             Map.entry("pan_apply", List.of("Aadhaar Card (masked) for e-KYC", "Proof of Date of Birth", "Passport-size Photograph", "Active Mobile & Email")),
             Map.entry("pan_update", List.of("Existing PAN Number", "Aadhaar Card (masked)", "Supporting Proof for Corrected Field (Name / DOB / Address)")),
             Map.entry("voter_apply", List.of("Proof of Age (Birth Certificate / Aadhaar / PAN)", "Proof of Residence (Utility Bill / Rent Agreement)", "Passport-size Photograph")),
-            Map.entry("voter_update", List.of("Existing EPIC (Voter ID) Number", "Proof of New Address / Constituency Residence", "Aadhaar Card (optional for verification)")),
-            Map.entry("income_certificate", List.of("Aadhaar Card (masked)", "PAN Card", "Income Proof (Salary slip / ITR)")),
-            Map.entry("address_update", List.of("Aadhaar Card / Voter ID", "New Address Proof (Rent agreement / Utility bill)"))
+            Map.entry("voter_update", List.of("Existing EPIC (Voter ID) Number", "Proof of New Address / Constituency Residence", "Aadhaar Card (optional for verification)"))
     );
 
     private final CopyOnWriteArrayList<Map<String, Object>> applications = new CopyOnWriteArrayList<>();
