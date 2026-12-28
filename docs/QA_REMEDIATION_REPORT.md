@@ -113,3 +113,36 @@ All **7 remediation priorities** have been implemented, built cleanly (`mvn pack
 | **C3-15** | Browser: `ADMIN` login redirect | `/admin` | `/admin` | **PASS** |
 
 PostgreSQL `audit_logs` verified: `ADMIN_CLAIM_OVERRIDE (1)`, `OPERATOR_CLAIM_CONFLICT (4)`, `OPERATOR_APPLICATION_PREPARED (1)`, `OPERATOR_SUBMISSION_RECORDED (1)`, `OPERATOR_VERIFICATION_STARTED (2)`, `OPERATOR_APPROVAL_RECORDED (2)`.
+
+---
+
+## Cycle 4 — Authorization Policy & Single-Connection Transaction Integrity
+
+### Changes Applied
+1. **Removed silent administrator claim bypass** (`OperatorTransactionalService.java`, `OperatorWorkflowController.java`):
+   - Ordinary operator actions and administrator calls on operator endpoints now share **one strict claim ownership check** (`SELECT ... FOR UPDATE`).
+   - If another operator owns the claim, **any** actor (including `ADMIN`) receives **`HTTP 409 ALREADY_CLAIMED`**, and `OPERATOR_CLAIM_CONFLICT` is logged.
+   - Administrators must explicitly call `POST /api/admin/applications/{id}/reassign` with a required `reason` (may reassign to an actively assigned operator, take over to themselves, or unassign). Both previous and new owners, admin ID, timestamp, and reason are recorded in `application_status_history` and `audit_logs`.
+2. **True single-connection PostgreSQL transaction** (`OperatorTransactionalService.java`):
+   - All 8 state-changing operations (`prepare`, `record-submission`, `start-verification`, `request-info`, citizen `respond-info`, `approve`, `reject`, `admin reassign`) execute on **one JDBC `Connection`** (`setAutoCommit(false)` with `commit()` / `rollback()`).
+   - Atomically wraps: row lock → ownership check → transition validation → claim update → `application_records` → `service_operations` → parent `service_requests` status aggregation → `application_status_history` → `application_execution_events` → `audit_logs`.
+   - Any failure (invalid transition, history failure, audit failure, or DB exception) rolls back **all** writes cleanly.
+3. **Documentation synced** (`docs/OPERATOR_WORKFLOW.md`):
+   - Documented exact lifecycle (`DRAFT → READY_FOR_SUBMISSION → SUBMITTED → UNDER_VERIFICATION → APPROVED / REJECTED` plus `ADDITIONAL_INFO_REQUIRED`), permissions, explicit submission confirmation, claim ownership, reassignment, citizen response, and parent status aggregation.
+
+### Cycle 4 Verification Results (Isolated PostgreSQL `samanvay_qa`)
+
+| Test ID | Scenario | Expected | Actual | Result |
+|---------|----------|----------|--------|--------|
+| **C4-01** | Failed transition (`DRAFT → start-verification`) rollback | `HTTP 409`, `owner=NULL` | `HTTP 409`, `owner='NULL'` | **PASS** |
+| **C4-02** | `OPR-A` prepares `AADHAAR` (acquires claim atomically) | `HTTP 200`, `READY_FOR_SUBMISSION` | `HTTP 200`, `owner=OPR-2026-0001` | **PASS** |
+| **C4-03** | `OPR-B` blocked on `record-submission` & `approve` | `HTTP 409` both | `409`, `409` | **PASS** |
+| **C4-04** | `ADMIN` silent bypass blocked on `OPR-A`'s claimed app | `HTTP 409` | `HTTP 409` | **PASS** |
+| **C4-05** | `OPR-A` full flow (`sub → verify → request-info`) | `200` each | `SUBMITTED → UNDER_VERIFICATION → ADDITIONAL_INFO_REQUIRED` | **PASS** |
+| **C4-06** | Citizen `respond-info` preserves claim ownership | `HTTP 200`, `owner=OPR-A` | `HTTP 200`, `owner='OPR-2026-0001'` | **PASS** |
+| **C4-07** | `ADMIN` explicit reassign `OPR-A → OPR-B` with reason | `HTTP 200`, `newOwner=OPR-B` | `HTTP 200`, `newOwner=CIT-21101E14` | **PASS** |
+| **C4-08** | Audit log contains previous & new owner + reason | JSON metadata match | `{"reason":"Cycle 4 explicit takeover test","previousOperatorId":"OPR-2026-0001","newOperatorId":"CIT-21101E14","serviceCode":"AADHAAR"}` | **PASS** |
+| **C4-09** | Post-reassign: old owner `409`, new owner `200`, parent `PARTIALLY_COMPLETED` | `409` / `200` / `PARTIALLY_COMPLETED` | `409` / `200` / `PARTIALLY_COMPLETED` | **PASS** |
+
+### Assessment Note
+These corrections close the operator claim-bypass and partial-transaction-write defects in the local isolated test environment. Full production readiness still requires production secret management, TLS/HTTPS termination (`COOKIE_SECURE=true`), restricted `CORS_ALLOWED_ORIGINS`, managed PostgreSQL HA/backups, and automated CI integration tests running against PostgreSQL.

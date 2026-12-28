@@ -29,15 +29,18 @@ public class OperatorWorkflowController {
     private final OperatorAssignmentRepository assignRepo;
     private final DomainDataRepository domainRepo;
     private final DomainLifecycleService lifecycle;
+    private final OperatorTransactionalService txService;
     private final SamanvayDatabaseService db;
 
     public OperatorWorkflowController(OperatorAssignmentRepository assignRepo,
                                       DomainDataRepository domainRepo,
                                       DomainLifecycleService lifecycle,
+                                      OperatorTransactionalService txService,
                                       SamanvayDatabaseService db) {
         this.assignRepo = assignRepo;
         this.domainRepo = domainRepo;
         this.lifecycle = lifecycle;
+        this.txService = txService;
         this.db = db;
     }
 
@@ -207,7 +210,8 @@ public class OperatorWorkflowController {
         String reason = body != null && body.reason() != null ? body.reason().trim() : "";
         if (reason.isBlank()) return badRequest("A reason is required for administrator claim override/reassignment.");
 
-        if (!targetOperatorId.isEmpty()) {
+        // Admin may unassign (blank), take over to themselves, or assign to an actively assigned OPERATOR.
+        if (!targetOperatorId.isEmpty() && !targetOperatorId.equals(p.userId())) {
             SamanvayDatabaseService.UserAccountRecord target = db.findAccountById(targetOperatorId);
             if (target == null) return notFound("Target operator account not found.");
             if (!target.roles().contains("OPERATOR")) {
@@ -218,21 +222,12 @@ public class OperatorWorkflowController {
             }
         }
 
-        String previousOwner = app.assignedOperatorId();
-        assignRepo.forceReassignApplication(app.id(), targetOperatorId.isEmpty() ? null : targetOperatorId);
-        domainRepo.insertStatusHistory(
-                app.id(), app.applicationStatus(), app.applicationStatus(),
-                p.userId(), "ADMIN",
-                "Admin reassigned claim from " + (previousOwner != null ? previousOwner : "UNCLAIMED")
-                        + " to " + (targetOperatorId.isEmpty() ? "UNCLAIMED" : targetOperatorId) + ". Reason: " + reason,
-                null, Map.of("action", "ADMIN_CLAIM_OVERRIDE")
-        );
-        db.writeAuditLog(p.userId(), "ADMIN_CLAIM_OVERRIDE", "APPLICATION", app.id(), "SUCCESS",
-                Map.of("serviceCode", app.serviceCode(),
-                        "previousOperatorId", previousOwner != null ? previousOwner : "NONE",
-                        "newOperatorId", targetOperatorId.isEmpty() ? "UNCLAIMED" : targetOperatorId,
-                        "reason", reason));
-        return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(app.id())));
+        try {
+            txService.executeAdminReassign(app.id(), p, targetOperatorId.isEmpty() ? null : targetOperatorId, reason);
+            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(app.id())));
+        } catch (OperatorTransactionalService.NotFoundException e) {
+            return notFound(e.getMessage());
+        }
     }
 
     @PostMapping("/api/operator/applications/{applicationId}/prepare")
@@ -248,20 +243,12 @@ public class OperatorWorkflowController {
                 || assignRepo.hasPermission(p.userId(), app.serviceCode(), "UPDATE_STATUS"))) {
             return forbidden("Missing VERIFY_DOCUMENTS or UPDATE_STATUS permission for " + app.serviceCode());
         }
-        ResponseEntity<?> claimConflict = enforceClaimOwnership(p, app, "PREPARE");
-        if (claimConflict != null) return claimConflict;
-
         String remarks = (body != null && body.remarks() != null && !body.remarks().isBlank())
                 ? body.remarks().trim() : "Application prepared and checked for manual portal submission.";
-        try {
-            lifecycle.transitionApplicationStatus(app.id(), ApplicationStatus.READY_FOR_SUBMISSION,
-                    null, remarks, body != null ? body.internalRemarks() : null, p);
-            db.writeAuditLog(p.userId(), "OPERATOR_APPLICATION_PREPARED", "APPLICATION", app.id(), "SUCCESS",
-                    Map.of("serviceCode", app.serviceCode()));
-            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(app.id())));
-        } catch (IllegalStateException e) {
-            return conflict("INVALID_TRANSITION", e.getMessage());
-        }
+        return runTxAction(p, app, ApplicationStatus.READY_FOR_SUBMISSION,
+                EnumSet.of(ApplicationStatus.DRAFT),
+                null, remarks, body != null ? body.internalRemarks() : null,
+                null, false, "OPERATOR_APPLICATION_PREPARED", "STATUS_UPDATED", Map.of());
     }
 
     @PostMapping("/api/operator/applications/{applicationId}/record-submission")
@@ -284,22 +271,14 @@ public class OperatorWorkflowController {
         if (extRef.isBlank() && remarks.isBlank()) {
             return badRequest("An external portal acknowledgement reference or submission evidence remarks are required.");
         }
-
-        ResponseEntity<?> claimConflict = enforceClaimOwnership(p, app, "RECORD_SUBMISSION");
-        if (claimConflict != null) return claimConflict;
-
-        try {
-            String note = remarks.isBlank()
-                    ? "Operator confirmed external portal submission (Ref: " + extRef + ")."
-                    : remarks;
-            lifecycle.transitionApplicationStatus(app.id(), ApplicationStatus.SUBMITTED,
-                    extRef.isBlank() ? null : extRef, note, body.internalRemarks(), p);
-            db.writeAuditLog(p.userId(), "OPERATOR_SUBMISSION_RECORDED", "APPLICATION", app.id(), "SUCCESS",
-                    Map.of("serviceCode", app.serviceCode(), "externalReference", extRef));
-            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(app.id())));
-        } catch (IllegalStateException e) {
-            return conflict("INVALID_TRANSITION", e.getMessage());
-        }
+        String note = remarks.isBlank()
+                ? "Operator confirmed external portal submission (Ref: " + extRef + ")."
+                : remarks;
+        return runTxAction(p, app, ApplicationStatus.SUBMITTED,
+                EnumSet.of(ApplicationStatus.READY_FOR_SUBMISSION),
+                extRef.isBlank() ? null : extRef, note, body.internalRemarks(),
+                null, false, "OPERATOR_SUBMISSION_RECORDED", "MANUAL_SUBMISSION_RECORDED",
+                Map.of("externalReference", extRef));
     }
 
     @PostMapping("/api/operator/applications/{applicationId}/start-verification")
@@ -315,30 +294,14 @@ public class OperatorWorkflowController {
                 || assignRepo.hasPermission(p.userId(), app.serviceCode(), "UPDATE_STATUS"))) {
             return forbidden("Missing VERIFY_DOCUMENTS or UPDATE_STATUS permission for " + app.serviceCode());
         }
-
-        ResponseEntity<?> claimConflict = enforceClaimOwnership(p, app, "START_VERIFICATION");
-        if (claimConflict != null) return claimConflict;
-
-        ApplicationStatus current = ApplicationStatus.valueOf(app.applicationStatus());
-        if (current != ApplicationStatus.SUBMITTED && current != ApplicationStatus.ADDITIONAL_INFO_REQUIRED) {
-            return conflict("SUBMISSION_REQUIRED",
-                    "Cannot start verification while status is " + current + ". Prepare the application and explicitly record external portal submission first.");
-        }
-
         String remarks = (body != null && body.remarks() != null && !body.remarks().isBlank())
                 ? body.remarks().trim()
                 : "Operator started manual verification on external portal.";
-        try {
-            lifecycle.transitionApplicationStatus(app.id(), ApplicationStatus.UNDER_VERIFICATION,
-                    body != null ? body.externalPortalReference() : null, remarks,
-                    body != null ? body.internalRemarks() : null, p);
-            assignRepo.setAdditionalInfoRequest(app.id(), null);
-            db.writeAuditLog(p.userId(), "OPERATOR_VERIFICATION_STARTED", "APPLICATION", app.id(), "SUCCESS",
-                    Map.of("serviceCode", app.serviceCode()));
-            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(app.id())));
-        } catch (IllegalStateException e) {
-            return conflict("INVALID_TRANSITION", e.getMessage());
-        }
+        return runTxAction(p, app, ApplicationStatus.UNDER_VERIFICATION,
+                EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.ADDITIONAL_INFO_REQUIRED),
+                body != null ? body.externalPortalReference() : null, remarks,
+                body != null ? body.internalRemarks() : null,
+                null, true, "OPERATOR_VERIFICATION_STARTED", "STATUS_UPDATED", Map.of());
     }
 
     @PostMapping("/api/operator/applications/{applicationId}/request-info")
@@ -358,19 +321,11 @@ public class OperatorWorkflowController {
                 : (body != null && body.reason() != null ? body.reason().trim() : "");
         if (message.isBlank()) return badRequest("Please specify what additional information is required.");
 
-        ResponseEntity<?> claimConflict = enforceClaimOwnership(p, app, "REQUEST_INFO");
-        if (claimConflict != null) return claimConflict;
-
-        assignRepo.setAdditionalInfoRequest(app.id(), message);
-        try {
-            lifecycle.transitionApplicationStatus(app.id(), ApplicationStatus.ADDITIONAL_INFO_REQUIRED,
-                    null, "Additional information requested: " + message, body != null ? body.internalRemarks() : null, p);
-            db.writeAuditLog(p.userId(), "OPERATOR_INFO_REQUESTED", "APPLICATION", app.id(), "SUCCESS",
-                    Map.of("serviceCode", app.serviceCode()));
-            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(app.id())));
-        } catch (IllegalStateException e) {
-            return conflict("INVALID_TRANSITION", e.getMessage());
-        }
+        return runTxAction(p, app, ApplicationStatus.ADDITIONAL_INFO_REQUIRED,
+                EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.UNDER_VERIFICATION),
+                null, "Additional information requested: " + message,
+                body != null ? body.internalRemarks() : null,
+                message, false, "OPERATOR_INFO_REQUESTED", "STATUS_UPDATED", Map.of());
     }
 
     @PostMapping("/api/operator/applications/{applicationId}/approve")
@@ -390,23 +345,14 @@ public class OperatorWorkflowController {
         if (extRef.isBlank() && remarks.isBlank()) {
             return badRequest("External portal reference or verification remarks are required to record approval.");
         }
-
-        ResponseEntity<?> claimConflict = enforceClaimOwnership(p, app, "APPROVE");
-        if (claimConflict != null) return claimConflict;
-
-        try {
-            String note = remarks.isBlank()
-                    ? "Operator recorded external portal approval (Ref: " + extRef + ")."
-                    : remarks;
-            lifecycle.transitionApplicationStatus(app.id(), ApplicationStatus.APPROVED,
-                    extRef.isBlank() ? null : extRef, note, body != null ? body.internalRemarks() : null, p);
-            assignRepo.setAdditionalInfoRequest(app.id(), null);
-            db.writeAuditLog(p.userId(), "OPERATOR_APPROVAL_RECORDED", "APPLICATION", app.id(), "SUCCESS",
-                    Map.of("serviceCode", app.serviceCode(), "externalReference", extRef));
-            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(app.id())));
-        } catch (IllegalStateException e) {
-            return conflict("INVALID_TRANSITION", e.getMessage());
-        }
+        String note = remarks.isBlank()
+                ? "Operator recorded external portal approval (Ref: " + extRef + ")."
+                : remarks;
+        return runTxAction(p, app, ApplicationStatus.APPROVED,
+                EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.UNDER_VERIFICATION, ApplicationStatus.ADDITIONAL_INFO_REQUIRED),
+                extRef.isBlank() ? null : extRef, note, body != null ? body.internalRemarks() : null,
+                null, true, "OPERATOR_APPROVAL_RECORDED", "APPLICATION_APPROVED",
+                Map.of("externalReference", extRef));
     }
 
     @PostMapping("/api/operator/applications/{applicationId}/reject")
@@ -427,36 +373,33 @@ public class OperatorWorkflowController {
         if (reason.isBlank()) {
             return badRequest("A rejection reason is required.");
         }
-
-        ResponseEntity<?> claimConflict = enforceClaimOwnership(p, app, "REJECT");
-        if (claimConflict != null) return claimConflict;
-
-        try {
-            lifecycle.transitionApplicationStatus(app.id(), ApplicationStatus.REJECTED,
-                    body != null ? body.externalPortalReference() : null,
-                    "Operator recorded rejection: " + reason,
-                    body != null ? body.internalRemarks() : null, p);
-            assignRepo.setAdditionalInfoRequest(app.id(), null);
-            db.writeAuditLog(p.userId(), "OPERATOR_REJECTION_RECORDED", "APPLICATION", app.id(), "SUCCESS",
-                    Map.of("serviceCode", app.serviceCode(), "reason", reason));
-            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(app.id())));
-        } catch (IllegalStateException e) {
-            return conflict("INVALID_TRANSITION", e.getMessage());
-        }
+        return runTxAction(p, app, ApplicationStatus.REJECTED,
+                EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.UNDER_VERIFICATION, ApplicationStatus.ADDITIONAL_INFO_REQUIRED),
+                body != null ? body.externalPortalReference() : null,
+                "Operator recorded rejection: " + reason,
+                body != null ? body.internalRemarks() : null,
+                null, true, "OPERATOR_REJECTION_RECORDED", "APPLICATION_REJECTED",
+                Map.of("reason", reason));
     }
 
-    private ResponseEntity<?> enforceClaimOwnership(AuthPrincipal actor, OperatorApplicationDto app, String action) {
-        if (actor.isAdmin()) {
-            return null; // Admin uses explicit audited reassignment or override
+    private ResponseEntity<?> runTxAction(AuthPrincipal actor, OperatorApplicationDto app,
+                                          ApplicationStatus targetStatus, Set<ApplicationStatus> allowedFrom,
+                                          String extRef, String remarks, String internalRemarks,
+                                          String additionalInfo, boolean clearAdditionalInfo,
+                                          String auditAction, String eventType, Map<String, Object> extraAudit) {
+        try {
+            txService.executeOperatorTransition(app.id(), actor, targetStatus, allowedFrom,
+                    extRef, remarks, internalRemarks, additionalInfo, clearAdditionalInfo,
+                    auditAction, eventType, extraAudit);
+            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(app.id())));
+        } catch (OperatorTransactionalService.ClaimConflictException e) {
+            txService.recordClaimConflictAudit(actor.userId(), app.id(), e.serviceCode, auditAction, e.currentOwner);
+            return conflict("ALREADY_CLAIMED", e.getMessage());
+        } catch (OperatorTransactionalService.InvalidTransitionException e) {
+            return conflict("INVALID_TRANSITION", e.getMessage());
+        } catch (OperatorTransactionalService.NotFoundException e) {
+            return notFound(e.getMessage());
         }
-        if (!assignRepo.claimApplication(app.id(), actor.userId())) {
-            db.writeAuditLog(actor.userId(), "OPERATOR_CLAIM_CONFLICT", "APPLICATION", app.id(), "CONFLICT",
-                    Map.of("serviceCode", app.serviceCode(), "action", action,
-                            "currentOwner", app.assignedOperatorId() != null ? app.assignedOperatorId() : "OTHER"));
-            return conflict("ALREADY_CLAIMED",
-                    "This application is already claimed by another operator. Request an administrator reassignment if needed.");
-        }
-        return null;
     }
 
     private ResponseEntity<AuthDtos.ApiErrorResponse> conflict(String code, String msg) {
@@ -470,23 +413,19 @@ public class OperatorWorkflowController {
                                                 @RequestBody(required = false) Map<String, Object> body) {
         AuthPrincipal p = CitizenJwtFilter.currentPrincipal();
         if (p == null) return unauthorized();
-        ApplicationRecordDto app = domainRepo.findApplicationById(applicationId);
-        if (app == null) return notFound("Application not found.");
-        if (!p.isOwner(app.citizenId())) {
-            return forbidden("Only the owning citizen may respond to an additional-information request.");
-        }
-        if (!ApplicationStatus.ADDITIONAL_INFO_REQUIRED.name().equals(app.applicationStatus())) {
-            return badRequest("This application is not currently awaiting additional information.");
-        }
         String responseText = body != null && body.get("response") instanceof String s ? s.trim() : "";
         if (responseText.isBlank()) return badRequest("Response text is required.");
 
-        assignRepo.setAdditionalInfoRequest(app.id(), null);
-        lifecycle.transitionApplicationStatus(app.id(), ApplicationStatus.UNDER_VERIFICATION, null,
-                "Citizen provided requested information: " + responseText, null, p);
-        db.writeAuditLog(p.userId(), "CITIZEN_INFO_PROVIDED", "APPLICATION", app.id(), "SUCCESS",
-                Map.of("serviceCode", app.serviceCode()));
-        return ResponseEntity.ok(Map.of("success", true, "application", domainRepo.findApplicationById(app.id())));
+        try {
+            txService.executeCitizenInfoResponse(applicationId, p, responseText);
+            return ResponseEntity.ok(Map.of("success", true, "application", domainRepo.findApplicationById(applicationId)));
+        } catch (OperatorTransactionalService.NotFoundException e) {
+            return notFound(e.getMessage());
+        } catch (OperatorTransactionalService.ForbiddenException e) {
+            return forbidden(e.getMessage());
+        } catch (OperatorTransactionalService.InvalidTransitionException e) {
+            return badRequest(e.getMessage());
+        }
     }
 
     // ==================== HELPERS ====================
