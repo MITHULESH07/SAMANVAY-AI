@@ -137,10 +137,10 @@ public class AdminController {
             Map<String, Object> row = new LinkedHashMap<>(a);
             row.put("status", "Active");
             row.put("recentExecutions", mine.size());
-            row.put("totalExecutions", mine.size() + BASELINE_EXECS[i]);
-            row.put("successRate", !mine.isEmpty() ? Math.round((ok * 100.0) / mine.size()) : BASELINE_RATES[i]);
-            row.put("avgDurationMs", avg);
-            row.put("lastStatus", !mine.isEmpty() ? mine.get(0).get("status") : "COMPLETED");
+            row.put("totalExecutions", mine.size());
+            row.put("successRate", !mine.isEmpty() ? Math.round((ok * 100.0) / mine.size()) : 0);
+            row.put("avgDurationMs", !mine.isEmpty() ? avg : 0);
+            row.put("lastStatus", !mine.isEmpty() ? mine.get(0).get("status") : "IDLE");
             out.add(row);
         }
         return out;
@@ -165,15 +165,15 @@ public class AdminController {
             List<Map<String, Object>> mine = calls.stream().filter(c -> name.equals(c.get("tool"))).toList();
             long avg = !mine.isEmpty()
                     ? Math.round(mine.stream().mapToLong(c -> ((Number) c.getOrDefault("durationMs", 0)).longValue()).average().orElse(0))
-                    : 180 + (name.length() * 7L) % 160;
+                    : 0;
             long ok = mine.stream().filter(c -> "COMPLETED".equals(c.get("status"))).count();
 
             Map<String, Object> row = new LinkedHashMap<>(t);
             row.put("status", "Available");
             row.put("recentCalls", mine.size());
-            row.put("totalCalls", mine.size() + 12 + ((name.length() * 13) % 20));
+            row.put("totalCalls", mine.size());
             row.put("avgLatencyMs", avg);
-            row.put("successRate", !mine.isEmpty() ? Math.round((ok * 100.0) / mine.size()) : 99);
+            row.put("successRate", !mine.isEmpty() ? Math.round((ok * 100.0) / mine.size()) : 0);
             out.add(row);
         }
         return out;
@@ -183,12 +183,16 @@ public class AdminController {
     public Map<String, Object> getDashboard() {
         List<Map<String, Object>> reqs = fetchFullRequests();
         long completed = reqs.stream().filter(r -> "COMPLETED".equals(r.get("status"))).count();
+        long active = reqs.stream().filter(r -> {
+            String s = String.valueOf(r.getOrDefault("status", ""));
+            return !"COMPLETED".equals(s) && !"FAILED".equals(s) && !"CANCELLED".equals(s);
+        }).count();
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("activeRequests", Math.min(12, 3 + reqs.size()));
-        out.put("completedToday", 87 + completed);
+        out.put("activeRequests", active);
+        out.put("completedToday", completed);
         out.put("liveRequests", reqs.size());
         out.put("liveCompleted", completed);
-        out.put("agentsActive", 6);
+        out.put("agentsActive", AGENT_CATALOG.size());
         out.put("mcpTools", 7);
         out.put("connectedServices", 6);
         out.put("systemStatus", "Healthy");

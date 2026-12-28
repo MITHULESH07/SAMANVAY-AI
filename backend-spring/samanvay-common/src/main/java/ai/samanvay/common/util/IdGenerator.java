@@ -28,7 +28,8 @@ public final class IdGenerator {
 
     public static String genRequestId() {
         long c = REQ_COUNTER.incrementAndGet();
-        return String.format("REQ-%d-%03d", Year.now().getValue(), c);
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
+        return String.format("REQ-%d-%03d-%s", Year.now().getValue(), c, suffix);
     }
 
     public static String genToolCallId() {

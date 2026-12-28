@@ -51,6 +51,12 @@ export function setCitizenSession(accessToken, user) {
 
 export function clearCitizenSession() {
   setCitizenSession("", null);
+  try {
+    localStorage.removeItem("samanvay_citizen_profile");
+    localStorage.removeItem("samanvay_citizen_snapshot");
+    localStorage.removeItem("samanvay_query");
+    localStorage.removeItem("samanvay_last_request");
+  } catch { /* ignore */ }
 }
 
 function authHeaders(extra = {}) {
@@ -70,7 +76,7 @@ export async function refreshAccessToken() {
       const r = await fetch(`${BASE}/auth/refresh`, {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
       });
       if (!r.ok) {
         clearCitizenSession();
@@ -170,7 +176,7 @@ export async function citizenLogout() {
     await fetch(`${BASE}/auth/logout`, {
       method: "POST",
       credentials: "include",
-      headers: authHeaders(),
+      headers: authHeaders({ "X-Requested-With": "fetch" }),
     });
   } catch { /* ignore */ }
   clearCitizenSession();
@@ -210,7 +216,12 @@ export function getEventsUrl(requestId) {
 }
 
 export async function orchestrate(query, citizen = null) {
-  const body = citizen ? { query, citizen } : { query };
+  let safeCitizen = null;
+  if (citizen && typeof citizen === "object") {
+    const { citizenId: _cid, id: _id, ...rest } = citizen;
+    safeCitizen = rest;
+  }
+  const body = safeCitizen ? { query, citizen: safeCitizen } : { query };
   const r = await apiFetch(`${BASE}/orchestrate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -250,6 +261,55 @@ export async function checkApplicationStatus(id) {
 
 export async function getApplicationDetail(id) {
   return handle(await apiFetch(`${BASE}/applications/${encodeURIComponent(id)}`));
+}
+
+// ---- Module 2: Normalized Citizen Profile, Multi-Service Requests & History ----
+export async function getCitizenProfileApi() {
+  return handle(await apiFetch(`${BASE}/citizen/profile`));
+}
+
+export async function updateCitizenProfileApi(payload) {
+  return handle(await apiFetch(`${BASE}/citizen/profile`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }));
+}
+
+export async function createServiceRequest(payload) {
+  return handle(await apiFetch(`${BASE}/requests`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }));
+}
+
+export async function getServiceRequests() {
+  return handle(await apiFetch(`${BASE}/requests`));
+}
+
+export async function getServiceRequest(requestId) {
+  return handle(await apiFetch(`${BASE}/requests/${encodeURIComponent(requestId)}`));
+}
+
+export async function getApplicationHistory(applicationId) {
+  return handle(await apiFetch(`${BASE}/applications/${encodeURIComponent(applicationId)}/history`));
+}
+
+export async function getDocumentMetadataList() {
+  return handle(await apiFetch(`${BASE}/documents`));
+}
+
+export async function getRequestConsents(requestId) {
+  return handle(await apiFetch(`${BASE}/requests/${encodeURIComponent(requestId)}/consents`));
+}
+
+export async function grantRequestConsent(requestId, payload) {
+  return handle(await apiFetch(`${BASE}/requests/${encodeURIComponent(requestId)}/consents`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }));
 }
 
 // ---- Human-in-the-loop approval ----

@@ -20,33 +20,30 @@ class DocumentVerificationTests {
     private DocumentVerificationService verificationService;
 
     @Test
-    void validIncomeCertificatePasses() {
-        MockMultipartFile file = new MockMultipartFile(
-                "document", "income.txt", "text/plain",
-                SyntheticFixtures.SYNTHETIC_TEMPLATES.get("INCOME_CERTIFICATE_VALID").getBytes(StandardCharsets.UTF_8));
-        Map<String, Object> res = verificationService.verifyDocument(file, null, "REQ-TEST-1", CitizenProfile.defaultDemoCitizen());
-        assertEquals(true, res.get("success"));
-        assertEquals("VALID", res.get("status"));
-        assertEquals("INCOME_CERTIFICATE", res.get("documentType"));
+    void validAadhaarPanAndVoterIdPresetsPass() {
+        for (String key : new String[]{"AADHAAR_CARD_VALID", "PAN_CARD_VALID", "VOTER_ID_VALID"}) {
+            byte[] bytes = SyntheticFixtures.SYNTHETIC_TEMPLATES.get(key).getBytes(StandardCharsets.UTF_8);
+            MockMultipartFile file = new MockMultipartFile("document", key.toLowerCase() + ".txt", "text/plain", bytes);
+            Map<String, Object> result = verificationService.verifyDocument(file, null, "REQ-TEST-" + key, CitizenProfile.defaultDemoCitizen());
+            assertEquals("IDENTITY_DOCUMENT", result.get("documentType"), "Expected IDENTITY_DOCUMENT for " + key);
+            assertEquals("VALID", result.get("status"), "Expected VALID for " + key + ", errors=" + result.get("errors"));
+        }
     }
 
     @Test
-    void expiredIncomeCertificateFails() {
-        MockMultipartFile file = new MockMultipartFile(
-                "document", "expired.txt", "text/plain",
-                SyntheticFixtures.SYNTHETIC_TEMPLATES.get("INCOME_CERTIFICATE_EXPIRED").getBytes(StandardCharsets.UTF_8));
-        Map<String, Object> res = verificationService.verifyDocument(file, null, "REQ-TEST-2", CitizenProfile.defaultDemoCitizen());
-        assertEquals(false, res.get("success"));
-        assertEquals("INVALID", res.get("status"));
+    void expiredVoterIdFailsValidity() {
+        byte[] bytes = SyntheticFixtures.SYNTHETIC_TEMPLATES.get("VOTER_ID_EXPIRED_PROOF").getBytes(StandardCharsets.UTF_8);
+        MockMultipartFile file = new MockMultipartFile("document", "voter_id_expired.txt", "text/plain", bytes);
+        Map<String, Object> result = verificationService.verifyDocument(file, null, "REQ-TEST-EXP", CitizenProfile.defaultDemoCitizen());
+        assertEquals("INVALID", result.get("status"));
     }
 
     @Test
     void unknownDocumentFails() {
-        MockMultipartFile file = new MockMultipartFile(
-                "document", "grocery.txt", "text/plain",
-                SyntheticFixtures.SYNTHETIC_TEMPLATES.get("UNKNOWN_DOCUMENT").getBytes(StandardCharsets.UTF_8));
-        Map<String, Object> res = verificationService.verifyDocument(file, null, "REQ-TEST-3", CitizenProfile.defaultDemoCitizen());
-        assertEquals(false, res.get("success"));
-        assertEquals("UNKNOWN", res.get("documentType"));
+        byte[] bytes = SyntheticFixtures.SYNTHETIC_TEMPLATES.get("UNKNOWN_DOCUMENT").getBytes(StandardCharsets.UTF_8);
+        MockMultipartFile file = new MockMultipartFile("document", "grocery.txt", "text/plain", bytes);
+        Map<String, Object> result = verificationService.verifyDocument(file, null, "REQ-TEST-3", CitizenProfile.defaultDemoCitizen());
+        assertEquals("INVALID", result.get("status"));
+        assertEquals("UNKNOWN", result.get("documentType"));
     }
 }

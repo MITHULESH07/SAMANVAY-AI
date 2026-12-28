@@ -47,8 +47,14 @@ public class DocumentVerificationService {
 
     private final RestClient orchestratorClient;
 
-    public DocumentVerificationService(@Value("${samanvay.orchestrator-url:http://127.0.0.1:8081}") String orchestratorUrl) {
-        this.orchestratorClient = RestClient.builder().baseUrl(orchestratorUrl).build();
+    public DocumentVerificationService(
+            @Value("${samanvay.orchestrator-url:http://127.0.0.1:8081}") String orchestratorUrl,
+            @Value("${samanvay.internal.token:${INTERNAL_SERVICE_TOKEN:}}") String internalToken) {
+        RestClient.Builder builder = RestClient.builder().baseUrl(orchestratorUrl);
+        if (internalToken != null && !internalToken.isBlank()) {
+            builder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, internalToken.trim());
+        }
+        this.orchestratorClient = builder.build();
     }
 
     public Map<String, Object> verifyDocument(MultipartFile file, String documentTypeHint, String inputReqId, CitizenProfile citizenProfile) {
@@ -195,7 +201,9 @@ public class DocumentVerificationService {
         if (norm.contains("COMMUNITY AND CASTE") || norm.contains("COMMUNITY CERTIFICATE") || norm.contains("COMM-2026") || norm.contains("SUB-CASTE")) {
             return new ClassificationOutcome("COMMUNITY_CERTIFICATE", 0.97, "Matched COMMUNITY CERTIFICATE header and category identifiers");
         }
-        if (norm.contains("IDENTITY CARD") || norm.contains("IDENTITY NUMBER") || norm.contains("CITIZEN IDENTITY") || norm.contains("AADHAAR")) {
+        if (norm.contains("IDENTITY CARD") || norm.contains("IDENTITY NUMBER") || norm.contains("CITIZEN IDENTITY")
+                || norm.contains("AADHAAR") || norm.contains("PERMANENT ACCOUNT NUMBER") || norm.contains("PAN NUMBER")
+                || norm.contains("VOTER ID") || norm.contains("EPIC NUMBER") || norm.contains("ELECTOR")) {
             return new ClassificationOutcome("IDENTITY_DOCUMENT", 0.95, "Matched synthetic identity card structure");
         }
         if (norm.contains("DOMICILE") || norm.contains("RESIDENCE CERTIFICATE") || norm.contains("RES-2026") || norm.contains("YEARS OF RESIDENCE")) {
@@ -240,7 +248,7 @@ public class DocumentVerificationService {
                 putIfNonNull(fields, "category", extractPattern(text, "(?:Community / Category|Community|Category)\\s*:\\s*([^\\n\\r]+)"));
             }
             case "IDENTITY_DOCUMENT" -> {
-                putIfNonNull(fields, "identityNumber", extractPattern(text, "Identity Number\\s*:\\s*([^\\n\\r]+)"));
+                putIfNonNull(fields, "identityNumber", extractPattern(text, "(?:Identity Number|Aadhaar Number|PAN Number|EPIC Number)\\s*:\\s*([^\\n\\r]+)"));
                 putIfNonNull(fields, "name", extractPattern(text, "(?:Full Name|Name)\\s*:\\s*([^\\n\\r]+)"));
                 putIfNonNull(fields, "dob", extractPattern(text, "Date of Birth\\s*:\\s*([0-9]{4}-[0-9]{2}-[0-9]{2})"));
                 putIfNonNull(fields, "gender", extractPattern(text, "Gender\\s*:\\s*([A-Za-z]+)"));

@@ -59,10 +59,12 @@ class JwtTokenUtilAndPasswordTests {
         JwtTokenUtil util = new JwtTokenUtil(TEST_SECRET, ISSUER, 900);
         JwtTokenUtil otherKey = new JwtTokenUtil(OTHER_SECRET, ISSUER, 900);
         JwtTokenUtil otherIssuer = new JwtTokenUtil(TEST_SECRET, "evil-issuer", 900);
+        JwtTokenUtil otherAudience = new JwtTokenUtil(TEST_SECRET, ISSUER, "wrong-audience", 900, null);
 
         String valid = util.generateAccessToken("CIT-101", "u@example.com", "U", Set.of("CITIZEN"));
         assertNull(otherKey.verifyAccessToken(valid));
         assertNull(otherIssuer.verifyAccessToken(valid));
+        assertNull(otherAudience.verifyAccessToken(valid));
         assertNull(util.verifyAccessToken("not-a-jwt"));
         assertNull(util.verifyAccessToken("a.b.c"));
         assertNull(util.verifyAccessToken(""));

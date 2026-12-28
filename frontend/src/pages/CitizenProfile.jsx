@@ -1,7 +1,8 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { CheckCircle2, Sparkles, User, MapPin, ShieldCheck, AlertCircle } from "lucide-react"
 import { DEMO_PROFILE, saveCitizenProfile, formatDobForDisplay } from "../utils/citizenProfile"
+import { getStoredCitizenUser, getCitizenProfileApi, updateCitizenProfileApi } from "../services/api"
 import Button from "../components/ui/Button"
 import Badge from "../components/ui/Badge"
 import { cn } from "../utils/cn"
@@ -17,14 +18,43 @@ function initialsOf(name) {
 
 export default function CitizenProfile({ mode = "create", initial = null, onSaved = null }) {
   const nav = useNavigate()
+  const authUser = getStoredCitizenUser()
   const [form, setForm] = useState(() => ({
-    ...DEMO_PROFILE,
-    ...(initial || {}),
-    citizenId: initial?.citizenId || DEMO_PROFILE.citizenId,
+    name: initial?.name || authUser?.fullName || authUser?.name || "",
+    dob: initial?.dob || "",
+    gender: initial?.gender || "",
+    mobile: initial?.mobile || authUser?.phone || "",
+    email: initial?.email || authUser?.email || "",
+    address: initial?.address || "",
+    city: initial?.city || "",
+    state: initial?.state || "",
+    pinCode: initial?.pinCode || "",
+    citizenId: initial?.citizenId || authUser?.citizenId || authUser?.id || "",
   }))
   const [touched, setTouched] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState(null)
   const [errors, setErrors] = useState({})
+
+  useEffect(() => {
+    let active = true
+    getCitizenProfileApi()
+      .then((res) => {
+        if (!active || !res?.profile) return
+        const p = res.profile
+        setForm((f) => ({
+          ...f,
+          name: f.name || p.fullName || "",
+          dob: f.dob || p.dateOfBirth || "",
+          mobile: f.mobile || p.phone || "",
+          email: p.email || f.email || "",
+          citizenId: f.citizenId || p.userId || "",
+        }))
+      })
+      .catch(() => { /* fallback to authenticated user defaults */ })
+    return () => { active = false }
+  }, [])
 
   const set = (k) => (e) => {
     setSaved(false)
@@ -46,8 +76,9 @@ export default function CitizenProfile({ mode = "create", initial = null, onSave
     return e
   }
 
-  const submit = (ev) => {
+  const submit = async (ev) => {
     ev.preventDefault()
+    setSaveError(null)
     const e = validate()
     setErrors(e)
     setTouched(true)
@@ -64,12 +95,24 @@ export default function CitizenProfile({ mode = "create", initial = null, onSave
       pinCode: form.pinCode.trim(),
       citizenId: form.citizenId.trim(),
     }
-    saveCitizenProfile(profile)
-    setSaved(true)
-    if (onSaved) onSaved(profile)
-    if (mode === "create") {
-      nav("/citizen", { replace: true })
-      window.location.reload()
+    setSaving(true)
+    try {
+      await updateCitizenProfileApi({
+        fullName: profile.name,
+        dateOfBirth: profile.dob,
+        phone: profile.mobile,
+      })
+      saveCitizenProfile(profile)
+      setSaved(true)
+      if (onSaved) onSaved(profile)
+      if (mode === "create") {
+        nav("/citizen", { replace: true })
+        window.location.reload()
+      }
+    } catch (err) {
+      setSaveError(err.message || "Failed to save profile. Please try again.")
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -237,6 +280,16 @@ export default function CitizenProfile({ mode = "create", initial = null, onSave
           </div>
         )}
 
+        {saveError && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 text-sm font-medium text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-2xl px-4 py-3"
+          >
+            <AlertCircle size={17} className="shrink-0" />
+            {saveError}
+          </div>
+        )}
+
         {saved && mode === "edit" && (
           <div
             role="status"
@@ -249,14 +302,14 @@ export default function CitizenProfile({ mode = "create", initial = null, onSave
         )}
 
         <div className="flex flex-wrap gap-2.5 pt-1">
-          <Button type="submit" size="lg" className="flex-1 min-w-[200px]">
+          <Button type="submit" size="lg" disabled={saving} className="flex-1 min-w-[200px]">
             {mode === "create" ? (
               <>
                 <Sparkles size={16} />
-                Continue to Samanvay AI
+                {saving ? "Saving..." : "Continue to Samanvay AI"}
               </>
             ) : (
-              "Save Changes"
+              saving ? "Saving..." : "Save Changes"
             )}
           </Button>
           {mode === "create" && (

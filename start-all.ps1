@@ -44,6 +44,20 @@ if (Test-Path $envFile) {
     Write-Host "Loaded environment variables from backend-spring\.env" -ForegroundColor DarkGray
 }
 
+# Ensure all microservices share the same JWT_SECRET and INTERNAL_SERVICE_TOKEN in local dev
+if (-not [System.Environment]::GetEnvironmentVariable("JWT_SECRET", "Process")) {
+    $b = New-Object byte[] 48
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+    [System.Environment]::SetEnvironmentVariable("JWT_SECRET", [Convert]::ToBase64String($b), "Process")
+    Write-Host "Generated shared ephemeral JWT_SECRET for this session (add JWT_SECRET to backend-spring\.env to persist across restarts)." -ForegroundColor Yellow
+}
+if (-not [System.Environment]::GetEnvironmentVariable("INTERNAL_SERVICE_TOKEN", "Process")) {
+    $b = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+    [System.Environment]::SetEnvironmentVariable("INTERNAL_SERVICE_TOKEN", (-join ($b | ForEach-Object { $_.ToString("x2") })), "Process")
+    Write-Host "Generated shared ephemeral INTERNAL_SERVICE_TOKEN for this session." -ForegroundColor Yellow
+}
+
 if (-not (Test-Path $logDir)) {
     New-Item -ItemType Directory -Path $logDir | Out-Null
 }

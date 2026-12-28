@@ -283,6 +283,12 @@ export default function Workspace() {
       es.onmessage = (e) => {
         try { handleEvent(JSON.parse(e.data)) } catch { /* ignore */ }
       }
+      es.onerror = () => {
+        if (es.readyState === EventSource.CLOSED) {
+          setError((prev) => prev || "Live execution stream disconnected. Please retry or check your request in My Applications.")
+          setLoading(false)
+        }
+      }
     } catch (e) {
       setError(e.message || "Failed to start orchestration")
       setLoading(false)
@@ -290,6 +296,7 @@ export default function Workspace() {
   }
 
   useEffect(() => {
+    if (!getCitizenProfile()) return
     run()
     return () => {
       if (eventSourceRef.current) eventSourceRef.current.close()

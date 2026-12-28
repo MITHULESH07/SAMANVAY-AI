@@ -20,14 +20,19 @@ public class JwtTokenUtil {
 
     private final byte[] secretBytes;
     private final String issuer;
+    private final String audience;
     private final long accessTtlSeconds;
     private final ObjectMapper objectMapper;
 
     public JwtTokenUtil(String secret, String issuer, long accessTtlSeconds) {
-        this(secret, issuer, accessTtlSeconds, new ObjectMapper());
+        this(secret, issuer, SecurityConstants.DEFAULT_JWT_AUDIENCE, accessTtlSeconds, new ObjectMapper());
     }
 
     public JwtTokenUtil(String secret, String issuer, long accessTtlSeconds, ObjectMapper objectMapper) {
+        this(secret, issuer, SecurityConstants.DEFAULT_JWT_AUDIENCE, accessTtlSeconds, objectMapper);
+    }
+
+    public JwtTokenUtil(String secret, String issuer, String audience, long accessTtlSeconds, ObjectMapper objectMapper) {
         if (secret == null || secret.isBlank()) {
             throw new IllegalArgumentException(
                     "JWT_SECRET is not configured. Provide a strong random secret (>= 32 bytes) via environment variable.");
@@ -39,6 +44,7 @@ public class JwtTokenUtil {
         }
         this.secretBytes = bytes;
         this.issuer = (issuer == null || issuer.isBlank()) ? SecurityConstants.DEFAULT_JWT_ISSUER : issuer.trim();
+        this.audience = (audience == null || audience.isBlank()) ? SecurityConstants.DEFAULT_JWT_AUDIENCE : audience.trim();
         this.accessTtlSeconds = accessTtlSeconds > 0 ? accessTtlSeconds : SecurityConstants.DEFAULT_ACCESS_TOKEN_TTL_SECONDS;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
@@ -62,6 +68,7 @@ public class JwtTokenUtil {
 
             Map<String, Object> claims = new LinkedHashMap<>();
             claims.put("iss", issuer);
+            claims.put("aud", audience);
             claims.put("sub", userId);
             claims.put("jti", jti);
             claims.put("typ", "access");
@@ -122,6 +129,16 @@ public class JwtTokenUtil {
             String tokenIss = String.valueOf(claims.getOrDefault("iss", ""));
             if (!issuer.equals(tokenIss)) return null;
 
+            // 5b. Verify audience
+            Object audObj = claims.get("aud");
+            boolean audMatch = false;
+            if (audObj instanceof String s) {
+                audMatch = audience.equals(s);
+            } else if (audObj instanceof Collection<?> col) {
+                audMatch = col.stream().anyMatch(a -> audience.equals(String.valueOf(a)));
+            }
+            if (!audMatch) return null;
+
             // 6. Verify token type if present (reject refresh tokens masquerading as access tokens)
             Object typObj = claims.get("typ");
             if (typObj != null && !"access".equals(String.valueOf(typObj))) {
@@ -161,6 +178,10 @@ public class JwtTokenUtil {
 
     public String getIssuer() {
         return issuer;
+    }
+
+    public String getAudience() {
+        return audience;
     }
 
     public long getAccessTtlSeconds() {

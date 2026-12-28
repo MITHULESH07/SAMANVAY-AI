@@ -282,9 +282,25 @@ class AuthAndAuthorizationSecurityTests {
                 "status", "READY_FOR_REVIEW"
         ));
 
+        // Valid SSE query token works on /api/orchestrate/{id}/events
+        mockMvc.perform(get("/api/orchestrate/REQ-1/events").param("token", citizenAToken))
+                .andExpect(status().isOk());
+
+        // Missing token on SSE rejected
+        mockMvc.perform(get("/api/orchestrate/REQ-1/events"))
+                .andExpect(status().isUnauthorized());
+
         mockMvc.perform(post("/api/orchestrate/REQ-1/approve")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isForbidden());
+
+        // Valid SSE query token works on /api/orchestrate/{id}/events
+        mockMvc.perform(get("/api/orchestrate/REQ-1/events").param("token", citizenAToken))
+                .andExpect(status().isOk());
+
+        // Missing token on SSE rejected
+        mockMvc.perform(get("/api/orchestrate/REQ-1/events"))
+                .andExpect(status().isUnauthorized());
 
         mockMvc.perform(post("/api/orchestrate/REQ-1/approve")
                         .header("Authorization", "Bearer " + citizenBToken))
@@ -325,6 +341,34 @@ class AuthAndAuthorizationSecurityTests {
                         .header("Origin", "https://evil.example.com")
                         .header("Access-Control-Request-Method", "POST"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void csrfBlocksCrossOriginRefreshAndLogoutWithCookie() throws Exception {
+        // Cross-origin Origin header is rejected with 403 at CORS layer
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(new Cookie("samanvay_rt", "any-token"))
+                        .header("Origin", "https://evil.example.com"))
+                .andExpect(status().isForbidden());
+
+        // Cross-origin Referer header (without Origin) is rejected with 403 CSRF_REJECTED at controller layer
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(new Cookie("samanvay_rt", "any-token"))
+                        .header("Referer", "https://evil.example.com/attack"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("CSRF_REJECTED"));
+
+        mockMvc.perform(post("/api/auth/logout")
+                        .cookie(new Cookie("samanvay_rt", "any-token"))
+                        .header("Referer", "https://evil.example.com/attack"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("CSRF_REJECTED"));
+
+        // Trusted origin passes CSRF check
+        mockMvc.perform(post("/api/auth/logout")
+                        .cookie(new Cookie("samanvay_rt", "any-token"))
+                        .header("Origin", "http://localhost:5173"))
+                .andExpect(status().isOk());
     }
 
     private void assertCookieContainsHttpOnly(String setCookie) {

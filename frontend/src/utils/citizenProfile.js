@@ -3,6 +3,17 @@
 
 export const PROFILE_KEY = "samanvay_citizen_profile";
 
+function activeUserKey() {
+  try {
+    const raw = sessionStorage.getItem("samanvay_user");
+    const u = raw ? JSON.parse(raw) : null;
+    const uid = u?.id || u?.citizenId || "";
+    return uid ? `${PROFILE_KEY}_${uid}` : PROFILE_KEY;
+  } catch {
+    return PROFILE_KEY;
+  }
+}
+
 export const DEMO_PROFILE = {
   name: "Mithulesh S",
   dob: "2006-08-15",
@@ -18,7 +29,7 @@ export const DEMO_PROFILE = {
 
 export function getCitizenProfile(){
   try {
-    const raw = localStorage.getItem(PROFILE_KEY);
+    const raw = localStorage.getItem(activeUserKey());
     if (!raw) return null;
     const p = JSON.parse(raw);
     if (!p || typeof p !== "object" || !p.name || !p.citizenId) return null;
@@ -27,11 +38,14 @@ export function getCitizenProfile(){
 }
 
 export function saveCitizenProfile(profile){
-  localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  localStorage.setItem(activeUserKey(), JSON.stringify(profile));
 }
 
 export function clearCitizenProfile(){
-  try { localStorage.removeItem(PROFILE_KEY); } catch { /* noop */ }
+  try {
+    localStorage.removeItem(PROFILE_KEY);
+    localStorage.removeItem(activeUserKey());
+  } catch { /* noop */ }
 }
 
 export function firstNameOf(profile){
@@ -39,12 +53,11 @@ export function firstNameOf(profile){
   return n || "Citizen";
 }
 
-// Payload sent alongside the existing { query } body. Backend ignores it
-// when absent, so requests without a profile keep working.
+// Payload sent alongside the existing { query } body.
+// Never send client-side citizenId/id — the backend derives identity strictly from the verified JWT.
 export function toCitizenPayload(p){
   if (!p) return null;
   return {
-    citizenId: p.citizenId || "",
     name: p.name || "",
     dateOfBirth: p.dob || "",
     gender: p.gender || "",

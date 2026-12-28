@@ -197,11 +197,41 @@ public class SamanvayDatabaseService {
             throw new IllegalStateException("Failed to initialize PostgreSQL database (" + jdbcUrl + "): " + e.getMessage(), e);
         }
 
+        // Execute Module 2 idempotent migration from classpath SQL (single source of truth)
+        runSqlMigration("db/migration/V2__domain_data_architecture.sql");
+
         // Ensure every existing account has at least the CITIZEN role
         backfillCitizenRoles();
 
         // Seed demo citizen profile and optional env-configured accounts
         seedAccounts();
+    }
+
+    private void runSqlMigration(String resourcePath) {
+        try (var is = getClass().getClassLoader().getResourceAsStream(resourcePath)) {
+            if (is == null) {
+                throw new IllegalStateException("Migration script not found on classpath: " + resourcePath);
+            }
+            String sql = new String(is.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
+                for (String raw : sql.split(";")) {
+                    String cleaned = raw.lines()
+                            .map(String::trim)
+                            .filter(l -> !l.startsWith("--") && !l.isEmpty())
+                            .collect(java.util.stream.Collectors.joining("\n"));
+                    if (!cleaned.isBlank()) {
+                        stmt.execute(cleaned);
+                    }
+                }
+            }
+            log.info("Applied idempotent SQL migration: {}", resourcePath);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to apply migration " + resourcePath + ": " + e.getMessage(), e);
+        }
+    }
+
+    public Connection openConnection() throws SQLException {
+        return getConnection();
     }
 
     private void backfillCitizenRoles() {

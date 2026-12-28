@@ -62,13 +62,17 @@ public class SecurityConfig {
                         })
                 )
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC, jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
                         .requestMatchers("/api/auth/admin/**").hasRole("ADMIN")
                         .requestMatchers("/internal/**").hasRole("INTERNAL")
                         .requestMatchers("/api/auth/me", "/api/auth/logout-all").authenticated()
-                        .requestMatchers("/api/orchestrate/**", "/api/agents/**", "/api/mcp/**", "/api/profiles/**").authenticated()
+                        .requestMatchers("/api/orchestrate/**", "/api/agents/**", "/api/mcp/**", "/api/profiles/**",
+                                "/api/citizen/**", "/api/requests", "/api/requests/**",
+                                "/api/applications", "/api/applications/**",
+                                "/api/documents", "/api/documents/**").authenticated()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);

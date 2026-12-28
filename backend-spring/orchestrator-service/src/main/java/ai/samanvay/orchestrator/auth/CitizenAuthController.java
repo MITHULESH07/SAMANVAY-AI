@@ -33,18 +33,26 @@ public class CitizenAuthController {
     private final LoginRateLimiter rateLimiter;
     private final int maxFailedAttempts;
     private final long lockoutMinutes;
+    private final Set<String> allowedOrigins;
 
     public CitizenAuthController(
             SamanvayDatabaseService db,
             CitizenJwtService jwtService,
             LoginRateLimiter rateLimiter,
             @Value("${samanvay.auth.max-failed-attempts:${AUTH_MAX_FAILED_ATTEMPTS:5}}") int maxFailedAttempts,
-            @Value("${samanvay.auth.lockout-minutes:${AUTH_LOCKOUT_MINUTES:15}}") long lockoutMinutes) {
+            @Value("${samanvay.auth.lockout-minutes:${AUTH_LOCKOUT_MINUTES:15}}") long lockoutMinutes,
+            @Value("${samanvay.auth.cors-allowed-origins:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001}") String corsAllowedOrigins) {
         this.db = db;
         this.jwtService = jwtService;
         this.rateLimiter = rateLimiter;
         this.maxFailedAttempts = Math.max(3, maxFailedAttempts);
         this.lockoutMinutes = Math.max(1, lockoutMinutes);
+        Set<String> origins = new HashSet<>();
+        for (String o : corsAllowedOrigins.split(",")) {
+            String trimmed = o.trim();
+            if (!trimmed.isEmpty()) origins.add(trimmed.replaceAll("/+$", ""));
+        }
+        this.allowedOrigins = Collections.unmodifiableSet(origins);
     }
 
     @PostMapping("/register")
@@ -185,6 +193,12 @@ public class CitizenAuthController {
     public ResponseEntity<?> refresh(@RequestBody(required = false) Map<String, Object> body,
                                      HttpServletRequest request,
                                      HttpServletResponse response) {
+        if (hasRefreshCookie(request) && !isAllowedOriginForCookieEndpoint(request)) {
+            db.writeAuditLog(null, "CSRF_BLOCKED", "REFRESH_TOKEN", null, "FORBIDDEN",
+                    Map.of("endpoint", "/api/auth/refresh", "ip", safeClientIp(request)));
+            return error(HttpStatus.FORBIDDEN, "CSRF_REJECTED",
+                    "Cross-origin refresh request blocked.");
+        }
         String rawRefresh = extractRefreshToken(request, body);
         if (rawRefresh == null || rawRefresh.isBlank()) {
             return error(HttpStatus.UNAUTHORIZED, "MISSING_REFRESH_TOKEN", "Refresh token is required.");
@@ -240,6 +254,12 @@ public class CitizenAuthController {
     public ResponseEntity<?> logout(@RequestBody(required = false) Map<String, Object> body,
                                     HttpServletRequest request,
                                     HttpServletResponse response) {
+        if (hasRefreshCookie(request) && !isAllowedOriginForCookieEndpoint(request)) {
+            db.writeAuditLog(null, "CSRF_BLOCKED", "AUTH", null, "FORBIDDEN",
+                    Map.of("endpoint", "/api/auth/logout", "ip", safeClientIp(request)));
+            return error(HttpStatus.FORBIDDEN, "CSRF_REJECTED",
+                    "Cross-origin logout request blocked.");
+        }
         String rawRefresh = extractRefreshToken(request, body);
         AuthPrincipal principal = CitizenJwtFilter.currentPrincipal();
         String actorId = principal != null ? principal.userId() : null;
@@ -410,6 +430,40 @@ public class CitizenAuthController {
                 .maxAge(0)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    private boolean hasRefreshCookie(HttpServletRequest request) {
+        if (request.getCookies() == null) return false;
+        for (Cookie c : request.getCookies()) {
+            if (SecurityConstants.REFRESH_COOKIE_NAME.equals(c.getName())
+                    && c.getValue() != null && !c.getValue().isBlank()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Defense-in-depth CSRF check for cookie-authenticated endpoints (/refresh, /logout).
+     * If a browser sends an Origin or Referer header, it MUST match our explicit allowlist.
+     */
+    private boolean isAllowedOriginForCookieEndpoint(HttpServletRequest request) {
+        String origin = request.getHeader("Origin");
+        if (origin != null && !origin.isBlank()) {
+            return allowedOrigins.contains(origin.trim().replaceAll("/+$", ""));
+        }
+        String referer = request.getHeader("Referer");
+        if (referer != null && !referer.isBlank()) {
+            try {
+                java.net.URI uri = java.net.URI.create(referer.trim());
+                String refOrigin = uri.getScheme() + "://" + uri.getAuthority();
+                return allowedOrigins.contains(refOrigin.replaceAll("/+$", ""));
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        // Non-browser clients (curl/API tests) omit Origin and Referer; browsers always send Origin on cross-site POST.
+        return true;
     }
 
     private String extractRefreshToken(HttpServletRequest request, Map<String, Object> body) {

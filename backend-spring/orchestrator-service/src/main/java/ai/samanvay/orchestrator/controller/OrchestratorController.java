@@ -20,8 +20,10 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -108,22 +110,18 @@ public class OrchestratorController {
     }
 
     @GetMapping(value = "/api/orchestrate/{requestId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<?> streamEvents(@PathVariable String requestId) {
+    public SseEmitter streamEvents(@PathVariable String requestId, HttpServletResponse response) {
         AuthPrincipal principal = CitizenJwtFilter.currentPrincipal();
         if (principal == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(AuthDtos.ApiErrorResponse.of("UNAUTHORIZED", "Authentication required."));
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required.");
         }
         Map<String, Object> record = historyStore.getById(requestId);
         if (record != null && !canReadRecord(principal, record)) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                    .body(AuthDtos.ApiErrorResponse.of("FORBIDDEN", "Not authorized to view this request stream."));
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to view this request stream.");
         }
-        SseEmitter emitter = eventBus.subscribe(requestId);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CACHE_CONTROL, "no-cache, no-transform")
-                .header("X-Accel-Buffering", "no")
-                .body(emitter);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-cache, no-transform");
+        response.setHeader("X-Accel-Buffering", "no");
+        return eventBus.subscribe(requestId);
     }
 
     @GetMapping("/api/orchestrate/{requestId}")

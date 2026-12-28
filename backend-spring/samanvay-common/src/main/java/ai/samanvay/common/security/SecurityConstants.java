@@ -14,6 +14,7 @@ public final class SecurityConstants {
     public static final String REFRESH_COOKIE_NAME = "samanvay_rt";
 
     public static final String DEFAULT_JWT_ISSUER = "samanvay-ai";
+    public static final String DEFAULT_JWT_AUDIENCE = "samanvay-api";
     public static final long DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 900L; // 15 minutes
     public static final long DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 7L * 24 * 3600; // 7 days
 
