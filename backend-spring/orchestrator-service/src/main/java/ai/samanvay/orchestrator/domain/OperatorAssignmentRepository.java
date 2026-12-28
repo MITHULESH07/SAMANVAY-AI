@@ -300,6 +300,28 @@ public class OperatorAssignmentRepository {
         }
     }
 
+    /**
+     * Explicit administrator override / reassignment (must always be accompanied by audit + history).
+     */
+    public boolean forceReassignApplication(String applicationId, String operatorId) {
+        String sql = """
+                UPDATE application_records
+                SET assigned_operator_id = ?, last_updated_at = NOW(), updated_at = NOW(), version = version + 1
+                WHERE id = ?
+                """;
+        try (Connection conn = db.openConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (operatorId == null || operatorId.isBlank()) {
+                ps.setNull(1, Types.VARCHAR);
+            } else {
+                ps.setString(1, operatorId.trim());
+            }
+            ps.setString(2, applicationId);
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to reassign application: " + e.getMessage(), e);
+        }
+    }
+
     public void setAdditionalInfoRequest(String applicationId, String message) {
         String sql = "UPDATE application_records SET additional_info_request = ?, last_updated_at = NOW(), updated_at = NOW() WHERE id = ?";
         try (Connection conn = db.openConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {

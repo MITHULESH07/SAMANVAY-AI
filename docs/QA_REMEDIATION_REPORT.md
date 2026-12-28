@@ -70,6 +70,46 @@ All **7 remediation priorities** have been implemented, built cleanly (`mvn pack
 ---
 
 ## Remaining Limitations & Production Requirements
-1. **Admin Landing Redirect for Operators:** Operators logging into `/admin/login` currently land on `/admin` (which calls `/api/admin/rag` & `/api/admin/planner`, returning expected `403` for operator role). Consider auto-redirecting `OPERATOR`-only users to `/admin/queue`.
-2. **Production Secrets & TLS:** Configure real `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `COOKIE_SECURE=true`, restricted `CORS_ALLOWED_ORIGINS`, and managed PostgreSQL credentials before any production deployment.
-3. **ChromaDB Latency:** Local ChromaDB sidecar responded with `HTTP 200` at `1528ms`, correctly flagged as `DEGRADED` (>1500ms threshold) by the new live health probe.
+1. **Production Secrets & TLS:** Configure real `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `COOKIE_SECURE=true`, restricted `CORS_ALLOWED_ORIGINS`, and managed PostgreSQL credentials before any production deployment.
+2. **ChromaDB Latency:** Local ChromaDB sidecar responded with `HTTP 200` around `1528ms`, correctly flagged as `DEGRADED` (>1500ms threshold) by the concurrent health probe.
+
+---
+
+## Cycle 3 — Critical Operator Workflow Corrections (Verified)
+
+### Fixes Applied
+1. **Separated manual submission from starting verification** (`OperatorWorkflowController.java`, `OperatorDtos.java`, `OperatorQueue.jsx`):
+   - Added `POST /api/operator/applications/{id}/prepare` (`DRAFT → READY_FOR_SUBMISSION`).
+   - Added `POST /api/operator/applications/{id}/record-submission` (`READY_FOR_SUBMISSION → SUBMITTED`), requiring explicit `confirmedExternalSubmission=true` and `externalPortalReference` or submission evidence `remarks`.
+   - Removed the automatic `DRAFT → READY → SUBMITTED` shortcut from `start-verification`; now returns `HTTP 409 SUBMISSION_REQUIRED` unless status is `SUBMITTED` or `ADDITIONAL_INFO_REQUIRED`.
+2. **Atomic claim ownership enforcement & audited admin override** (`OperatorWorkflowController.java`, `OperatorAssignmentRepository.java`, `application.yml`):
+   - Added shared `enforceClaimOwnership()` checked on **every** operator action (`prepare`, `record-submission`, `start-verification`, `request-info`, `approve`, `reject`).
+   - Conflicting claims return **`HTTP 409 ALREADY_CLAIMED`** and log `OPERATOR_CLAIM_CONFLICT` in `audit_logs`.
+   - Added `POST /api/admin/applications/{id}/reassign` (`ADMIN`-only, requires `reason`), logging `ADMIN_CLAIM_OVERRIDE` in both `audit_logs` and `application_status_history`.
+3. **Concurrent bounded health monitoring** (`AdminController.java`):
+   - Probes all 12 services concurrently via `CompletableFuture.allOf` + 12-thread pool with configurable `samanvay.health.probe-timeout-ms` (`2000ms`) and `samanvay.health.overall-timeout-ms` (`3500ms`).
+   - Timed-out probes report `UNKNOWN` without blocking the health dashboard.
+4. **Operator login redirect** (`AdminLogin.jsx`):
+   - `OPERATOR`-only accounts redirect automatically to `/admin/queue`; `ADMIN` accounts continue to land on `/admin`.
+
+### Cycle 3 Test Results (Isolated PostgreSQL `samanvay_qa` + Real Browser)
+
+| Test ID | Scenario | Expected | Actual | Result |
+|---------|----------|----------|--------|--------|
+| **C3-01** | `DRAFT → start-verification` (bypass attempt) | `HTTP 409` | `HTTP 409` | **PASS** |
+| **C3-02** | `OPR-A` prepares `AADHAAR` (`DRAFT → READY_FOR_SUBMISSION`) | `HTTP 200`, claimed by `OPR-A` | `HTTP 200`, `owner=OPR-2026-0001` | **PASS** |
+| **C3-03** | `record-submission` without `confirmedExternalSubmission=true` | `HTTP 400` | `HTTP 400` | **PASS** |
+| **C3-04** | `OPR-B` attempts `start-verification` on `OPR-A`'s claimed app | `HTTP 409` | `HTTP 409` | **PASS** |
+| **C3-05** | `OPR-B` attempts `request-info` on `OPR-A`'s claimed app | `HTTP 409` | `HTTP 409` | **PASS** |
+| **C3-06** | `OPR-B` attempts `approve` on `OPR-A`'s claimed app | `HTTP 409` | `HTTP 409` | **PASS** |
+| **C3-07** | `OPR-B` attempts `reject` on `OPR-A`'s claimed app | `HTTP 409` | `HTTP 409` | **PASS** |
+| **C3-08** | `OPR-A` records explicit external submission | `HTTP 200`, `SUBMITTED` | `HTTP 200`, `SUBMITTED` | **PASS** |
+| **C3-09** | `OPR-A` starts verification after submission | `HTTP 200`, `UNDER_VERIFICATION` | `HTTP 200`, `UNDER_VERIFICATION` | **PASS** |
+| **C3-10** | `ADMIN` reassigns claim `OPR-A → OPR-B` with reason | `HTTP 200` + audit log | `HTTP 200`, `ADMIN_CLAIM_OVERRIDE` logged | **PASS** |
+| **C3-11** | `OPR-B` approves after reassignment | `HTTP 200`, `APPROVED` | `HTTP 200`, `APPROVED` | **PASS** |
+| **C3-12** | Parent request status with 1/3 child services approved | `PARTIALLY_COMPLETED` | `PARTIALLY_COMPLETED` | **PASS** |
+| **C3-13** | Concurrent health check across 12 services | `concurrent=true`, bounded | `concurrent=true`, `1878ms`, 12 components | **PASS** |
+| **C3-14** | Browser: `OPERATOR` login redirect | `/admin/queue` | `/admin/queue` (Prepare/Record/Start visible) | **PASS** |
+| **C3-15** | Browser: `ADMIN` login redirect | `/admin` | `/admin` | **PASS** |
+
+PostgreSQL `audit_logs` verified: `ADMIN_CLAIM_OVERRIDE (1)`, `OPERATOR_CLAIM_CONFLICT (4)`, `OPERATOR_APPLICATION_PREPARED (1)`, `OPERATOR_SUBMISSION_RECORDED (1)`, `OPERATOR_VERIFICATION_STARTED (2)`, `OPERATOR_APPROVAL_RECORDED (2)`.

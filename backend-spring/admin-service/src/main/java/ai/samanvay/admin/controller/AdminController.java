@@ -40,6 +40,11 @@ public class AdminController {
     private final RestClient orchestratorClient;
     private final RestClient govClient;
     private final RestClient ragClient;
+    private final java.util.concurrent.ExecutorService healthExecutor = java.util.concurrent.Executors.newFixedThreadPool(12);
+    @Value("${samanvay.health.probe-timeout-ms:2000}")
+    private long probeTimeoutMs;
+    @Value("${samanvay.health.overall-timeout-ms:3500}")
+    private long overallTimeoutMs;
     private final java.net.http.HttpClient probeClient = java.net.http.HttpClient.newBuilder()
             .connectTimeout(java.time.Duration.ofSeconds(2))
             .build();
@@ -250,28 +255,68 @@ public class AdminController {
             return cached;
         }
 
-        List<Map<String, Object>> components = new ArrayList<>();
-        components.add(probeService("API Gateway", gatewayUrl + "/actuator/health"));
-        components.add(probeService("Orchestrator Service", orchestratorUrl + "/actuator/health"));
-        components.add(selfHealthComponent("Admin Service"));
-        components.add(probeService("Government Connector", govConnectorUrl + "/actuator/health"));
-        components.add(probeService("Document Service", documentServiceUrl + "/actuator/health"));
-        components.add(probeService("RAG Service", ragServiceUrl + "/actuator/health"));
-        components.add(probeService("Voice Service", voiceServiceUrl + "/actuator/health"));
-        components.add(probeService("Aadhaar Service (MCP)", aadhaarServiceUrl + "/actuator/health"));
-        components.add(probeService("PAN Service (MCP)", panServiceUrl + "/actuator/health"));
-        components.add(probeService("Voter ID Service (MCP)", voterIdServiceUrl + "/actuator/health"));
-        components.add(probeService("Python Voice Server", voicePythonUrl + "/health"));
-        components.add(probeService("Python ChromaDB Server", chromaPythonUrl + "/health"));
+        List<java.util.AbstractMap.SimpleEntry<String, String>> targets = List.of(
+                new java.util.AbstractMap.SimpleEntry<>("API Gateway", gatewayUrl + "/actuator/health"),
+                new java.util.AbstractMap.SimpleEntry<>("Orchestrator Service", orchestratorUrl + "/actuator/health"),
+                new java.util.AbstractMap.SimpleEntry<>("Admin Service", "SELF"),
+                new java.util.AbstractMap.SimpleEntry<>("Government Connector", govConnectorUrl + "/actuator/health"),
+                new java.util.AbstractMap.SimpleEntry<>("Document Service", documentServiceUrl + "/actuator/health"),
+                new java.util.AbstractMap.SimpleEntry<>("RAG Service", ragServiceUrl + "/actuator/health"),
+                new java.util.AbstractMap.SimpleEntry<>("Voice Service", voiceServiceUrl + "/actuator/health"),
+                new java.util.AbstractMap.SimpleEntry<>("Aadhaar Service (MCP)", aadhaarServiceUrl + "/actuator/health"),
+                new java.util.AbstractMap.SimpleEntry<>("PAN Service (MCP)", panServiceUrl + "/actuator/health"),
+                new java.util.AbstractMap.SimpleEntry<>("Voter ID Service (MCP)", voterIdServiceUrl + "/actuator/health"),
+                new java.util.AbstractMap.SimpleEntry<>("Python Voice Server", voicePythonUrl + "/health"),
+                new java.util.AbstractMap.SimpleEntry<>("Python ChromaDB Server", chromaPythonUrl + "/health")
+        );
 
+        long probeStart = System.currentTimeMillis();
+        List<java.util.concurrent.CompletableFuture<Map<String, Object>>> futures = targets.stream()
+                .map(entry -> java.util.concurrent.CompletableFuture.supplyAsync(
+                        () -> "SELF".equals(entry.getValue())
+                                ? selfHealthComponent(entry.getKey())
+                                : probeService(entry.getKey(), entry.getValue()),
+                        healthExecutor))
+                .toList();
+
+        try {
+            java.util.concurrent.CompletableFuture
+                    .allOf(futures.toArray(new java.util.concurrent.CompletableFuture[0]))
+                    .get(Math.max(500L, overallTimeoutMs), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Exception ignored) {
+            // Individual incomplete probes are reported as UNKNOWN below without blocking the response
+        }
+
+        List<Map<String, Object>> components = new ArrayList<>();
+        for (int i = 0; i < targets.size(); i++) {
+            java.util.concurrent.CompletableFuture<Map<String, Object>> f = futures.get(i);
+            if (f.isDone() && !f.isCompletedExceptionally()) {
+                components.add(f.join());
+            } else {
+                String name = targets.get(i).getKey();
+                Map<String, Object> timeoutComp = new LinkedHashMap<>();
+                timeoutComp.put("name", name);
+                timeoutComp.put("status", "UNKNOWN");
+                timeoutComp.put("latencyMs", System.currentTimeMillis() - probeStart);
+                timeoutComp.put("lastChecked", IdGenerator.nowIso());
+                timeoutComp.put("lastSuccess", lastSuccessByService.getOrDefault(name, ""));
+                timeoutComp.put("error", "Probe exceeded overall timeout (" + overallTimeoutMs + "ms)");
+                components.add(timeoutComp);
+                f.cancel(true);
+            }
+        }
+
+        long totalDurationMs = System.currentTimeMillis() - probeStart;
         long downCount = components.stream().filter(c -> "DOWN".equals(c.get("status"))).count();
-        long degradedCount = components.stream().filter(c -> "DEGRADED".equals(c.get("status"))).count();
+        long degradedCount = components.stream().filter(c -> "DEGRADED".equals(c.get("status")) || "UNKNOWN".equals(c.get("status"))).count();
         String overall = downCount == components.size() ? "DOWN" : (downCount > 0 || degradedCount > 0 ? "DEGRADED" : "UP");
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", overall);
         result.put("environment", "LOCAL / SIMULATED SERVICES");
         result.put("components", components);
+        result.put("concurrent", true);
+        result.put("totalProbeDurationMs", totalDurationMs);
         result.put("cachedTtlSeconds", HEALTH_CACHE_TTL_MS / 1000);
         result.put("timestamp", IdGenerator.nowIso());
 
@@ -303,7 +348,7 @@ public class AdminController {
         try {
             java.net.http.HttpRequest req = java.net.http.HttpRequest.newBuilder()
                     .uri(java.net.URI.create(url))
-                    .timeout(java.time.Duration.ofSeconds(2))
+                    .timeout(java.time.Duration.ofMillis(Math.max(250L, probeTimeoutMs)))
                     .GET()
                     .build();
             java.net.http.HttpResponse<String> resp = probeClient.send(req, java.net.http.HttpResponse.BodyHandlers.ofString());

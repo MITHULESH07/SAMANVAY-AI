@@ -3,6 +3,8 @@ import {
   getOperatorServices,
   getOperatorApplications,
   getOperatorApplicationDetail,
+  operatorPrepareApplication,
+  operatorRecordSubmission,
   operatorStartVerification,
   operatorRequestInfo,
   operatorApproveApplication,
@@ -47,6 +49,7 @@ export default function OperatorQueue() {
   const [actionText, setActionText] = useState("")
   const [extRef, setExtRef] = useState("")
   const [internalNote, setInternalNote] = useState("")
+  const [confirmedSubmission, setConfirmedSubmission] = useState(false)
   const [acting, setActing] = useState(false)
 
   const load = async () => {
@@ -98,10 +101,12 @@ export default function OperatorQueue() {
         reason: actionText,
         externalPortalReference: extRef,
         internalRemarks: internalNote,
+        confirmedExternalSubmission: confirmedSubmission,
       })
       setStatusMsg(`${label} recorded for ${selected.applicationReference}.`)
       setActionText("")
       setInternalNote("")
+      setConfirmedSubmission(false)
       await openDetail(selected.id)
       await load()
     } catch (err) {
@@ -293,7 +298,33 @@ export default function OperatorQueue() {
                     />
                   </div>
 
+                  <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-night-elevated border border-slate-200 dark:border-night-border rounded-xl p-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={confirmedSubmission}
+                      onChange={(e) => setConfirmedSubmission(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300"
+                    />
+                    <span>I confirm I have manually submitted this application on the official government portal.</span>
+                  </label>
+
                   <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={acting}
+                      onClick={() => runAction(operatorPrepareApplication, "Prepare Application")}
+                    >
+                      Prepare
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={acting || !confirmedSubmission || (!extRef.trim() && !actionText.trim())}
+                      onClick={() => runAction(operatorRecordSubmission, "Record Submission")}
+                    >
+                      Record Submission
+                    </Button>
                     <Button
                       size="sm"
                       variant="secondary"

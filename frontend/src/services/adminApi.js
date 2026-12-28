@@ -157,6 +157,27 @@ export async function getOperatorApplications(params = {}) {
 export async function getOperatorApplicationDetail(applicationId) {
   return adminFetch(`/operator/applications/${encodeURIComponent(applicationId)}`, {}, API_ROOT);
 }
+export async function operatorPrepareApplication(applicationId, payload = {}) {
+  return adminFetch(`/operator/applications/${encodeURIComponent(applicationId)}/prepare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}
+export async function operatorRecordSubmission(applicationId, payload = {}) {
+  return adminFetch(`/operator/applications/${encodeURIComponent(applicationId)}/record-submission`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}
+export async function adminReassignApplication(applicationId, payload = {}) {
+  return adminFetch(`/admin/applications/${encodeURIComponent(applicationId)}/reassign`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}
 export async function operatorStartVerification(applicationId, payload = {}) {
   return adminFetch(`/operator/applications/${encodeURIComponent(applicationId)}/start-verification`, {
     method: "POST",

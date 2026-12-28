@@ -15,8 +15,10 @@ export default function AdminLogin() {
     setError("")
     setLoading(true)
     try {
-      await adminLogin(password, identifier.trim())
-      navigate("/admin", { replace: true })
+      const res = await adminLogin(password, identifier.trim())
+      const roles = Array.isArray(res?.roles) ? res.roles : Array.isArray(res?.user?.roles) ? res.user.roles : []
+      const isOperatorOnly = roles.includes("OPERATOR") && !roles.includes("ADMIN")
+      navigate(isOperatorOnly ? "/admin/queue" : "/admin", { replace: true })
     } catch (err) {
       setError(err.message || "Invalid admin credentials")
     } finally {

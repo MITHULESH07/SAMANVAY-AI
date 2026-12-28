@@ -84,6 +84,12 @@ public final class OperatorDtos {
             String remarks,
             String internalRemarks,
             String externalPortalReference,
+            String reason,
+            Boolean confirmedExternalSubmission
+    ) {}
+
+    public record AdminReassignRequest(
+            String operatorId,
             String reason
     ) {}
 }
