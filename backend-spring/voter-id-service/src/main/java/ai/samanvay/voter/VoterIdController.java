@@ -79,7 +79,7 @@ public class VoterIdController {
         return ResponseEntity.ok(updateVoterId(payload));
     }
 
-    @GetMapping("/api/voter/applications")
+    @GetMapping({"/api/voter/applications", "/api/voter-id/applications"})
     public List<Map<String, Object>> listApplications(jakarta.servlet.http.HttpServletRequest request) {
         ai.samanvay.common.security.AuthPrincipal p = principalOf(request);
         if (isInternal(request) || (p != null && (p.isAdmin() || p.isOperator()))) {
@@ -91,7 +91,7 @@ public class VoterIdController {
                 .toList();
     }
 
-    @GetMapping("/api/voter/applications/{id}")
+    @GetMapping({"/api/voter/applications/{id}", "/api/voter-id/applications/{id}"})
     public ResponseEntity<?> getApplication(@PathVariable String id, jakarta.servlet.http.HttpServletRequest request) {
         Map<String, Object> app = applications.get(id);
         if (app == null) {

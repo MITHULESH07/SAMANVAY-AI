@@ -88,49 +88,148 @@ public class DomainDataRepository {
 
     public CitizenAddressDto addAddress(String profileId, String addressLine, String city, String district,
                                         String state, String postalCode, String country, String addressType) {
+        return addAddress(profileId, addressLine, city, district, state, postalCode, country, addressType, false);
+    }
+
+    public CitizenAddressDto addAddress(String profileId, String addressLine, String city, String district,
+                                        String state, String postalCode, String country, String addressType, boolean isPrimary) {
         String id = "ADR-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        String sql = """
-                INSERT INTO citizen_addresses (id, citizen_profile_id, address_line, city, district, state, postal_code, country, address_type, verification_status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'UNVERIFIED', NOW(), NOW())
+        String insertSql = """
+                INSERT INTO citizen_addresses (id, citizen_profile_id, address_line, city, district, state, postal_code, country, address_type, is_primary, verification_status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'UNVERIFIED', NOW(), NOW())
                 """;
-        try (Connection conn = db.openConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, id);
-            ps.setString(2, profileId);
-            ps.setString(3, addressLine);
-            ps.setString(4, city);
-            ps.setString(5, blankToNull(district));
-            ps.setString(6, state);
-            ps.setString(7, postalCode);
-            ps.setString(8, (country == null || country.isBlank()) ? "India" : country);
-            ps.setString(9, (addressType == null || addressType.isBlank()) ? "CURRENT" : addressType.toUpperCase());
-            ps.executeUpdate();
+        try (Connection conn = db.openConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                if (isPrimary) {
+                    try (PreparedStatement clr = conn.prepareStatement("UPDATE citizen_addresses SET is_primary = FALSE WHERE citizen_profile_id = ?")) {
+                        clr.setString(1, profileId);
+                        clr.executeUpdate();
+                    }
+                }
+                try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
+                    ps.setString(1, id);
+                    ps.setString(2, profileId);
+                    ps.setString(3, addressLine);
+                    ps.setString(4, city);
+                    ps.setString(5, blankToNull(district));
+                    ps.setString(6, state);
+                    ps.setString(7, postalCode);
+                    ps.setString(8, (country == null || country.isBlank()) ? "India" : country);
+                    ps.setString(9, (addressType == null || addressType.isBlank()) ? "CURRENT" : addressType.toUpperCase());
+                    ps.setBoolean(10, isPrimary);
+                    ps.executeUpdate();
+                }
+                conn.commit();
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(true);
+            }
         } catch (SQLException e) {
             throw new RuntimeException("Failed to add citizen address: " + e.getMessage(), e);
         }
-        return listAddresses(profileId).stream().filter(a -> a.id().equals(id)).findFirst().orElse(null);
+        return findAddressById(id);
+    }
+
+    public CitizenAddressDto findAddressById(String addressId) {
+        String sql = "SELECT id, citizen_profile_id, address_line, city, district, state, postal_code, country, address_type, is_primary, verification_status, created_at, updated_at FROM citizen_addresses WHERE id = ?";
+        try (Connection conn = db.openConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, addressId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                return mapAddressRow(rs);
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to load citizen address: " + e.getMessage(), e);
+        }
+    }
+
+    public CitizenAddressDto updateAddress(String addressId, String profileId, String addressLine, String city,
+                                           String district, String state, String postalCode, String country,
+                                           String addressType, Boolean isPrimary) {
+        boolean makePrimary = Boolean.TRUE.equals(isPrimary);
+        String sql = """
+                UPDATE citizen_addresses
+                SET address_line = ?, city = ?, district = ?, state = ?, postal_code = ?, country = ?,
+                    address_type = ?, is_primary = COALESCE(?, is_primary), updated_at = NOW()
+                WHERE id = ? AND citizen_profile_id = ?
+                """;
+        try (Connection conn = db.openConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                if (makePrimary) {
+                    try (PreparedStatement clr = conn.prepareStatement("UPDATE citizen_addresses SET is_primary = FALSE WHERE citizen_profile_id = ?")) {
+                        clr.setString(1, profileId);
+                        clr.executeUpdate();
+                    }
+                }
+                int updated;
+                try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                    ps.setString(1, addressLine);
+                    ps.setString(2, city);
+                    ps.setString(3, blankToNull(district));
+                    ps.setString(4, state);
+                    ps.setString(5, postalCode);
+                    ps.setString(6, (country == null || country.isBlank()) ? "India" : country);
+                    ps.setString(7, (addressType == null || addressType.isBlank()) ? "CURRENT" : addressType.toUpperCase());
+                    if (isPrimary == null) ps.setNull(8, Types.BOOLEAN); else ps.setBoolean(8, isPrimary);
+                    ps.setString(9, addressId);
+                    ps.setString(10, profileId);
+                    updated = ps.executeUpdate();
+                }
+                conn.commit();
+                if (updated == 0) return null;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(true);
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to update citizen address: " + e.getMessage(), e);
+        }
+        return findAddressById(addressId);
+    }
+
+    public boolean deleteAddress(String addressId, String profileId) {
+        String sql = "DELETE FROM citizen_addresses WHERE id = ? AND citizen_profile_id = ?";
+        try (Connection conn = db.openConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, addressId);
+            ps.setString(2, profileId);
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to delete citizen address: " + e.getMessage(), e);
+        }
     }
 
     public List<CitizenAddressDto> listAddresses(String profileId) {
         List<CitizenAddressDto> out = new ArrayList<>();
-        String sql = "SELECT id, citizen_profile_id, address_line, city, district, state, postal_code, country, address_type, verification_status, created_at, updated_at FROM citizen_addresses WHERE citizen_profile_id = ? ORDER BY created_at DESC";
+        String sql = "SELECT id, citizen_profile_id, address_line, city, district, state, postal_code, country, address_type, is_primary, verification_status, created_at, updated_at FROM citizen_addresses WHERE citizen_profile_id = ? ORDER BY is_primary DESC, updated_at DESC";
         try (Connection conn = db.openConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, profileId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    out.add(new CitizenAddressDto(
-                            rs.getString("id"), rs.getString("citizen_profile_id"),
-                            rs.getString("address_line"), rs.getString("city"),
-                            rs.getString("district"), rs.getString("state"),
-                            rs.getString("postal_code"), rs.getString("country"),
-                            rs.getString("address_type"), rs.getString("verification_status"),
-                            ts(rs.getTimestamp("created_at")), ts(rs.getTimestamp("updated_at"))
-                    ));
+                    out.add(mapAddressRow(rs));
                 }
             }
         } catch (SQLException e) {
             throw new RuntimeException("Failed to list citizen addresses: " + e.getMessage(), e);
         }
         return out;
+    }
+
+    private CitizenAddressDto mapAddressRow(ResultSet rs) throws SQLException {
+        return new CitizenAddressDto(
+                rs.getString("id"), rs.getString("citizen_profile_id"),
+                rs.getString("address_line"), rs.getString("city"),
+                rs.getString("district"), rs.getString("state"),
+                rs.getString("postal_code"), rs.getString("country"),
+                rs.getString("address_type"), rs.getBoolean("is_primary"),
+                rs.getString("verification_status"),
+                ts(rs.getTimestamp("created_at")), ts(rs.getTimestamp("updated_at"))
+        );
     }
 
     public List<IdentityRecordDto> listIdentityRecords(String citizenId) {

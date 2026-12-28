@@ -14,19 +14,23 @@ import {
   MessagesSquare,
   ShieldCheck,
   LogOut,
+  Users,
+  UserCheck,
+  ClipboardList,
+  ScrollText,
 } from "lucide-react"
 import { useApp } from "../context/AppContext"
 import { cn } from "../utils/cn"
 
 const LINKS = [
   { to: "/admin", label: "Dashboard", icon: Activity, exact: true },
+  { to: "/admin/queue", label: "Queue", icon: ClipboardList, exact: false },
   { to: "/admin/requests", label: "Requests", icon: Workflow, exact: false },
-  { to: "/admin/agents", label: "Agents", icon: Bot, exact: false },
-  { to: "/admin/tools", label: "MCP Tools", icon: Wrench, exact: false },
-  { to: "/admin/services", label: "Services", icon: Layers, exact: false },
+  { to: "/admin/assignments", label: "Assign", icon: UserCheck, exact: false },
+  { to: "/admin/users", label: "Users", icon: Users, exact: false },
+  { to: "/admin/audit-logs", label: "Audit", icon: ScrollText, exact: false },
   { to: "/admin/health", label: "Health", icon: HeartPulse, exact: false },
-  { to: "/admin/architecture", label: "Architecture", icon: Network, exact: false },
-  { to: "/admin/knowledge", label: "RAG Store", icon: BookOpen, exact: false },
+  { to: "/admin/knowledge", label: "RAG", icon: BookOpen, exact: false },
 ]
 
 export default function AdminNavbar() {

@@ -116,3 +116,72 @@ export async function updateAdminUserStatus(userId, status) {
 export async function getAdminAuditLogs(limit = 100) {
   return adminFetch(`/auth/admin/audit-logs?limit=${encodeURIComponent(limit)}`, {}, API_ROOT);
 }
+
+// ---- Admin Operator Service Assignments (orchestrator-service /api/admin/**) ----
+export async function getAdminOperators() {
+  return adminFetch("/admin/operators", {}, API_ROOT);
+}
+export async function getAdminAssignments(params = {}) {
+  const qs = new URLSearchParams(params).toString();
+  return adminFetch(`/admin/assignments${qs ? `?${qs}` : ""}`, {}, API_ROOT);
+}
+export async function createAdminAssignment(payload) {
+  return adminFetch("/admin/assignments", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}
+export async function updateAdminAssignment(assignmentId, payload) {
+  return adminFetch(`/admin/assignments/${encodeURIComponent(assignmentId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}
+export async function deactivateAdminAssignment(assignmentId) {
+  return adminFetch(`/admin/assignments/${encodeURIComponent(assignmentId)}`, {
+    method: "DELETE",
+  }, API_ROOT);
+}
+
+// ---- Service-Specific Operator Queue & Manual Verification ----
+export async function getOperatorServices() {
+  return adminFetch("/operator/services", {}, API_ROOT);
+}
+export async function getOperatorApplications(params = {}) {
+  const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v != null && String(v).trim() !== ""));
+  const qs = new URLSearchParams(clean).toString();
+  return adminFetch(`/operator/applications${qs ? `?${qs}` : ""}`, {}, API_ROOT);
+}
+export async function getOperatorApplicationDetail(applicationId) {
+  return adminFetch(`/operator/applications/${encodeURIComponent(applicationId)}`, {}, API_ROOT);
+}
+export async function operatorStartVerification(applicationId, payload = {}) {
+  return adminFetch(`/operator/applications/${encodeURIComponent(applicationId)}/start-verification`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}
+export async function operatorRequestInfo(applicationId, payload = {}) {
+  return adminFetch(`/operator/applications/${encodeURIComponent(applicationId)}/request-info`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}
+export async function operatorApproveApplication(applicationId, payload = {}) {
+  return adminFetch(`/operator/applications/${encodeURIComponent(applicationId)}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}
+export async function operatorRejectApplication(applicationId, payload = {}) {
+  return adminFetch(`/operator/applications/${encodeURIComponent(applicationId)}/reject`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}

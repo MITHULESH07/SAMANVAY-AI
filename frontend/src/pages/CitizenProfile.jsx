@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { CheckCircle2, Sparkles, User, MapPin, ShieldCheck, AlertCircle } from "lucide-react"
 import { DEMO_PROFILE, saveCitizenProfile, formatDobForDisplay } from "../utils/citizenProfile"
-import { getStoredCitizenUser, getCitizenProfileApi, updateCitizenProfileApi } from "../services/api"
+import { getStoredCitizenUser, getCitizenProfileApi, updateCitizenProfileApi, getCitizenAddressesApi, createCitizenAddressApi, updateCitizenAddressApi } from "../services/api"
 import Button from "../components/ui/Button"
 import Badge from "../components/ui/Badge"
 import { cn } from "../utils/cn"
@@ -36,23 +36,32 @@ export default function CitizenProfile({ mode = "create", initial = null, onSave
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState(null)
   const [errors, setErrors] = useState({})
+  const [primaryAddressId, setPrimaryAddressId] = useState(null)
 
   useEffect(() => {
     let active = true
-    getCitizenProfileApi()
-      .then((res) => {
-        if (!active || !res?.profile) return
-        const p = res.profile
-        setForm((f) => ({
-          ...f,
-          name: f.name || p.fullName || "",
-          dob: f.dob || p.dateOfBirth || "",
-          mobile: f.mobile || p.phone || "",
-          email: p.email || f.email || "",
-          citizenId: f.citizenId || p.userId || "",
-        }))
-      })
-      .catch(() => { /* fallback to authenticated user defaults */ })
+    Promise.all([
+      getCitizenProfileApi().catch(() => null),
+      getCitizenAddressesApi().catch(() => null),
+    ]).then(([profRes, addrRes]) => {
+      if (!active) return
+      const p = profRes?.profile
+      const addrs = Array.isArray(addrRes?.addresses) ? addrRes.addresses : []
+      const primary = addrs.find((a) => a.isPrimary) || addrs[0] || null
+      if (primary?.id) setPrimaryAddressId(primary.id)
+      setForm((f) => ({
+        ...f,
+        name: f.name || p?.fullName || "",
+        dob: f.dob || p?.dateOfBirth || "",
+        mobile: f.mobile || p?.phone || "",
+        email: p?.email || f.email || "",
+        citizenId: f.citizenId || p?.userId || "",
+        address: primary?.addressLine || f.address || "",
+        city: primary?.city || f.city || "",
+        state: primary?.state || f.state || "",
+        pinCode: primary?.postalCode || f.pinCode || "",
+      }))
+    })
     return () => { active = false }
   }, [])
 
@@ -102,6 +111,20 @@ export default function CitizenProfile({ mode = "create", initial = null, onSave
         dateOfBirth: profile.dob,
         phone: profile.mobile,
       })
+      const addrPayload = {
+        addressLine: profile.address,
+        city: profile.city,
+        state: profile.state,
+        postalCode: profile.pinCode,
+        addressType: "CURRENT",
+        isPrimary: true,
+      }
+      if (primaryAddressId) {
+        await updateCitizenAddressApi(primaryAddressId, addrPayload)
+      } else {
+        const created = await createCitizenAddressApi(addrPayload)
+        if (created?.address?.id) setPrimaryAddressId(created.address.id)
+      }
       saveCitizenProfile(profile)
       setSaved(true)
       if (onSaved) onSaved(profile)

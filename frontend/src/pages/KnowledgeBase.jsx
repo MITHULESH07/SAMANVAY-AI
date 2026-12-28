@@ -26,6 +26,7 @@ import { Skeleton } from "../components/ui/Skeleton"
 import EmptyState from "../components/ui/EmptyState"
 import ErrorBanner from "../components/ui/ErrorBanner"
 import SectionHeader from "../components/ui/SectionHeader"
+import SafeMarkdown from "../components/SafeMarkdown"
 import { cn } from "../utils/cn"
 
 function formatBytes(bytes) {
@@ -205,9 +206,7 @@ export default function KnowledgeBase() {
                       {searchResult.retrievalLatencyMs} ms
                     </span>
                   </div>
-                  <p className="text-sm text-slate-800 dark:text-slate-100 whitespace-pre-line leading-relaxed">
-                    {searchResult.answer}
-                  </p>
+                  <SafeMarkdown content={searchResult.answer} />
                 </div>
 
                 {searchResult.sources?.length > 0 && (
@@ -228,7 +227,9 @@ export default function KnowledgeBase() {
                             {src.document}
                           </span>
                         </div>
-                        <p className="text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-3">{src.snippet}</p>
+                        <div className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                          <SafeMarkdown content={src.snippet} />
+                        </div>
                       </div>
                     ))}
                   </div>

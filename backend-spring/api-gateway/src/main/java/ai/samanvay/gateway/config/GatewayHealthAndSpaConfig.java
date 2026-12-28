@@ -24,9 +24,9 @@ public class GatewayHealthAndSpaConfig {
 
     @RestController
     public static class HealthController {
-        @GetMapping("/api/health")
+        @GetMapping({"/api/health", "/actuator/health"})
         public Map<String, Object> health() {
-            return Map.of("ok", true, "mode", "Demo - Simulated Government Services");
+            return Map.of("ok", true, "status", "UP", "service", "api-gateway", "mode", "Demo - Simulated Government Services");
         }
     }
 

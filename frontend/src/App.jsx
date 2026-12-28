@@ -18,6 +18,10 @@ import AdminTools from "./pages/admin/Tools"
 import AdminServices from "./pages/admin/Services"
 import AdminHealth from "./pages/admin/Health"
 import AdminArchitecture from "./pages/admin/Architecture"
+import AdminAssignments from "./pages/admin/Assignments"
+import AdminUsers from "./pages/admin/Users"
+import AdminAuditLogs from "./pages/admin/AuditLogs"
+import OperatorQueue from "./pages/admin/OperatorQueue"
 
 function LegacyApplicationRedirect(){
   const { id } = useParams();
@@ -61,6 +65,10 @@ export default function App(){
             <Route path="health" element={<AdminHealth/>}/>
             <Route path="architecture" element={<AdminArchitecture/>}/>
             <Route path="knowledge" element={<KnowledgeBase/>}/>
+            <Route path="queue" element={<OperatorQueue/>}/>
+            <Route path="assignments" element={<AdminAssignments/>}/>
+            <Route path="users" element={<AdminUsers/>}/>
+            <Route path="audit-logs" element={<AdminAuditLogs/>}/>
           </Route>
 
           {/* Legacy redirects — preserve old URLs */}

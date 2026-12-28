@@ -35,20 +35,20 @@ export default function AdminHealth() {
   const components = health?.components || []
   const max = components.length ? Math.max(...components.map((c) => c.latencyMs || 1), 1) : 1
   const toneOf = (s) =>
-    s === "Healthy" ? "success" : s === "Offline" ? "error" : "warning"
+    (s === "UP" || s === "Healthy") ? "success" : (s === "DOWN" || s === "Offline") ? "error" : "warning"
   const barColorOf = (s) =>
-    s === "Healthy" ? "bg-emerald-500" : s === "Offline" ? "bg-rose-500" : "bg-amber-500"
+    (s === "UP" || s === "Healthy") ? "bg-emerald-500" : (s === "DOWN" || s === "Offline") ? "bg-rose-500" : "bg-amber-500"
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
       <SectionHeader
         eyebrow="Live Diagnostics"
         title="System Health"
-        description="Component status and simulated latency across the Spring Boot gateway, orchestrator, connectors, and RAG services."
+        description="Real-time actuator health probes and response latency across all Spring Boot microservices and Python sidecars (10s cache)."
         actions={
           <>
             {health && (
-              <Badge tone={toneOf(health.status)} dot pulse={health.status === "Healthy"}>
+              <Badge tone={toneOf(health.status)} dot pulse={health.status === "UP" || health.status === "Healthy"}>
                 {health.status}
               </Badge>
             )}
@@ -79,8 +79,8 @@ export default function AdminHealth() {
                 <div key={c.name} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                   <div className="min-w-0">
                     <div className="font-medium text-slate-800 dark:text-slate-100 truncate">{c.name}</div>
-                    {c.details && (
-                      <div className="text-[11px] text-slate-400 truncate">{c.details}</div>
+                    {(c.details || c.error) && (
+                      <div className="text-[11px] text-slate-400 truncate">{c.error || c.details}</div>
                     )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">

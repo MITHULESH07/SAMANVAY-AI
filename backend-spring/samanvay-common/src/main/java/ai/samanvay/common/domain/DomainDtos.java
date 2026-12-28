@@ -35,6 +35,7 @@ public final class DomainDtos {
             String postalCode,
             String country,
             String addressType,
+            boolean isPrimary,
             String verificationStatus,
             String createdAt,
             String updatedAt

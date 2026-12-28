@@ -197,8 +197,9 @@ public class SamanvayDatabaseService {
             throw new IllegalStateException("Failed to initialize PostgreSQL database (" + jdbcUrl + "): " + e.getMessage(), e);
         }
 
-        // Execute Module 2 idempotent migration from classpath SQL (single source of truth)
+        // Execute Module 2 & 3 idempotent migrations from classpath SQL (single source of truth)
         runSqlMigration("db/migration/V2__domain_data_architecture.sql");
+        runSqlMigration("db/migration/V3__operator_assignments_and_address_primary.sql");
 
         // Ensure every existing account has at least the CITIZEN role
         backfillCitizenRoles();

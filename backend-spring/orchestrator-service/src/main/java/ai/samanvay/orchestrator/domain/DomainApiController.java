@@ -69,16 +69,32 @@ public class DomainApiController {
         return ResponseEntity.ok(Map.of("success", true, "profile", updated));
     }
 
+    @GetMapping("/api/citizen/addresses")
+    public ResponseEntity<?> listAddresses() {
+        AuthPrincipal p = requirePrincipal();
+        if (p == null) return unauthorized();
+        CitizenProfileDto profile = repo.findProfileByUserId(p.userId());
+        if (profile == null) {
+            return ResponseEntity.ok(Map.of("success", true, "addresses", List.of()));
+        }
+        return ResponseEntity.ok(Map.of("success", true, "addresses", repo.listAddresses(profile.id())));
+    }
+
     @PostMapping("/api/citizen/addresses")
     public ResponseEntity<?> addAddress(@RequestBody(required = false) Map<String, Object> body) {
         AuthPrincipal p = requirePrincipal();
         if (p == null) return unauthorized();
         if (body == null) return badRequest("Request body is required.");
 
+        String suppliedOwner = firstNonBlank(body, "userId", "citizenId");
+        if (!suppliedOwner.isEmpty() && !p.isOwner(suppliedOwner)) {
+            return forbidden("Cannot add an address to another citizen's profile.");
+        }
+
         String addressLine = firstNonBlank(body, "addressLine", "address");
         String city = str(body.get("city"));
         String state = str(body.get("state"));
-        String postalCode = firstNonBlank(body, "postalCode", "pincode");
+        String postalCode = firstNonBlank(body, "postalCode", "pincode", "pinCode");
         if (addressLine.isBlank() || city.isBlank() || state.isBlank() || postalCode.isBlank()) {
             return badRequest("addressLine, city, state, and postalCode are required.");
         }
@@ -86,11 +102,64 @@ public class DomainApiController {
         if (profile == null) {
             profile = repo.upsertProfile(p.userId(), p.fullName().isBlank() ? "Citizen" : p.fullName(), null, p.email(), null, "BASIC");
         }
+        boolean isPrimary = Boolean.TRUE.equals(body.get("isPrimary")) || repo.listAddresses(profile.id()).isEmpty();
         CitizenAddressDto addr = repo.addAddress(
                 profile.id(), addressLine, city, str(body.get("district")),
-                state, postalCode, str(body.get("country")), str(body.get("addressType"))
+                state, postalCode, str(body.get("country")), str(body.get("addressType")), isPrimary
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("success", true, "address", addr));
+    }
+
+    @PutMapping("/api/citizen/addresses/{addressId}")
+    public ResponseEntity<?> updateAddress(@PathVariable String addressId, @RequestBody(required = false) Map<String, Object> body) {
+        AuthPrincipal p = requirePrincipal();
+        if (p == null) return unauthorized();
+        if (body == null) return badRequest("Request body is required.");
+
+        CitizenProfileDto profile = repo.findProfileByUserId(p.userId());
+        if (profile == null) return notFound("Citizen profile not found.");
+
+        CitizenAddressDto existing = repo.findAddressById(addressId);
+        if (existing == null) return notFound("Address not found.");
+        if (!profile.id().equals(existing.citizenProfileId())) {
+            return forbidden("Not authorized to update another citizen's address.");
+        }
+
+        String addressLine = firstNonBlank(body, "addressLine", "address");
+        String city = str(body.get("city"));
+        String state = str(body.get("state"));
+        String postalCode = firstNonBlank(body, "postalCode", "pincode", "pinCode");
+        if (addressLine.isBlank()) addressLine = existing.addressLine();
+        if (city.isBlank()) city = existing.city();
+        if (state.isBlank()) state = existing.state();
+        if (postalCode.isBlank()) postalCode = existing.postalCode();
+        Boolean isPrimary = body.get("isPrimary") instanceof Boolean b ? b : null;
+
+        CitizenAddressDto updated = repo.updateAddress(
+                addressId, profile.id(), addressLine, city, str(body.get("district")),
+                state, postalCode, str(body.get("country")),
+                str(body.get("addressType")).isBlank() ? existing.addressType() : str(body.get("addressType")),
+                isPrimary
+        );
+        return ResponseEntity.ok(Map.of("success", true, "address", updated));
+    }
+
+    @DeleteMapping("/api/citizen/addresses/{addressId}")
+    public ResponseEntity<?> deleteAddress(@PathVariable String addressId) {
+        AuthPrincipal p = requirePrincipal();
+        if (p == null) return unauthorized();
+
+        CitizenProfileDto profile = repo.findProfileByUserId(p.userId());
+        if (profile == null) return notFound("Citizen profile not found.");
+
+        CitizenAddressDto existing = repo.findAddressById(addressId);
+        if (existing == null) return notFound("Address not found.");
+        if (!profile.id().equals(existing.citizenProfileId())) {
+            return forbidden("Not authorized to delete another citizen's address.");
+        }
+
+        repo.deleteAddress(addressId, profile.id());
+        return ResponseEntity.ok(Map.of("success", true, "deleted", true));
     }
 
     @GetMapping("/api/citizen/identity-records")

@@ -276,6 +276,40 @@ export async function updateCitizenProfileApi(payload) {
   }));
 }
 
+export async function getCitizenAddressesApi() {
+  return handle(await apiFetch(`${BASE}/citizen/addresses`));
+}
+
+export async function createCitizenAddressApi(payload) {
+  return handle(await apiFetch(`${BASE}/citizen/addresses`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }));
+}
+
+export async function updateCitizenAddressApi(addressId, payload) {
+  return handle(await apiFetch(`${BASE}/citizen/addresses/${encodeURIComponent(addressId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }));
+}
+
+export async function deleteCitizenAddressApi(addressId) {
+  return handle(await apiFetch(`${BASE}/citizen/addresses/${encodeURIComponent(addressId)}`, {
+    method: "DELETE",
+  }));
+}
+
+export async function respondToApplicationInfo(applicationId, response) {
+  return handle(await apiFetch(`${BASE}/applications/${encodeURIComponent(applicationId)}/respond-info`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ response }),
+  }));
+}
+
 export async function createServiceRequest(payload) {
   return handle(await apiFetch(`${BASE}/requests`, {
     method: "POST",
