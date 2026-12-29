@@ -185,6 +185,57 @@ class Phase75ScopedSsePostgresIntegrationTests {
         assertEquals("EVT-1", parsed.eventId());
     }
 
+    @Test
+    void testMoreThan50PendingEventsDeliveredWithoutLoss() throws Exception {
+        // Seed 65 events for AADHAAR (in addition to the 2 seeded in setUp -> 67 total after base)
+        try (Connection conn = db.openConnection()) {
+            for (int i = 0; i < 65; i++) {
+                exec(conn, "INSERT INTO application_execution_events (id, service_request_id, service_operation_id, application_id, event_type, actor_type, actor_id, event_data, occurred_at) VALUES (?, ?, ?, ?, 'STATUS_UPDATED', 'OPERATOR', ?, '{}', ?)",
+                        String.format("EVT-BULK-%03d-%s", i, sfx), reqA, opA, appA, oprA, Timestamp.from(base.plusSeconds(100 + i)));
+            }
+        }
+        long futureExp = Instant.now().plus(Duration.ofMinutes(15)).getEpochSecond();
+        AuthPrincipal pAdm = new AuthPrincipal(adm, adm.toLowerCase() + "@t.local", "Adm", Set.of("ADMIN"), "s4", "samanvay-ai", futureExp);
+
+        EventCursor cursor = new EventCursor(base.plusSeconds(90), "");
+        PollResult tick1 = sse.pollEventsOnce(pAdm, Scope.ADMIN, cursor, Instant.now());
+        assertEquals(50, tick1.events().size(), "First tick must return bounded batch of 50 events");
+
+        java.util.Set<String> seenIds = new java.util.HashSet<>();
+        java.util.List<String> bulkDelivered = new java.util.ArrayList<>();
+        PollResult curRes = tick1;
+        int ticks = 0;
+        while (!curRes.events().isEmpty() && ticks < 10) {
+            ticks++;
+            for (SseEventDto ev : curRes.events()) {
+                assertTrue(seenIds.add(ev.id()), "Duplicate event ID delivered across ticks: " + ev.id());
+                if (ev.id().startsWith("EVT-BULK-") && ev.id().endsWith("-" + sfx)) {
+                    bulkDelivered.add(ev.id());
+                }
+            }
+            curRes = sse.pollEventsOnce(pAdm, Scope.ADMIN, curRes.nextCursor(), Instant.now());
+        }
+        assertEquals(65, bulkDelivered.size(), "All 65 bulk events must be delivered across ticks without loss");
+        assertTrue(ticks >= 2, "65 events must span at least 2 bounded ticks of 50");
+        assertEquals(0, curRes.events().size(), "Subsequent tick after drain must return 0 duplicates");
+    }
+
+    @Test
+    void testBoundedConnectionsAndGracefulShutdown() {
+        ScopedSseService limited = new ScopedSseService(db, 2, 2);
+        long futureExp = Instant.now().plus(Duration.ofMinutes(15)).getEpochSecond();
+        AuthPrincipal pAdm = new AuthPrincipal(adm, adm.toLowerCase() + "@t.local", "Adm", Set.of("ADMIN"), "s4", "samanvay-ai", futureExp);
+
+        limited.openStream(pAdm, Scope.ADMIN, null);
+        limited.openStream(pAdm, Scope.ADMIN, null);
+        assertEquals(2, limited.getActiveConnectionCount());
+        assertThrows(ScopedSseService.TooManyConnectionsException.class,
+                () -> limited.openStream(pAdm, Scope.ADMIN, null));
+
+        limited.shutdown();
+        assertEquals(0, limited.getActiveConnectionCount());
+    }
+
     private void seedUser(Connection conn, String id, String email, String role, String status) throws SQLException {
         exec(conn, "INSERT INTO user_accounts (citizen_id, email, name, password_hash, salt, account_status, password_algo) VALUES (?, ?, ?, 'x', '', ?, 'BCRYPT')",
                 id, email, "Synthetic " + role, status);

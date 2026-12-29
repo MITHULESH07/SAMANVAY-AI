@@ -147,8 +147,8 @@
 
 ---
 
-### 7.5 Secure Real-Time SSE for Citizen & Operator Queues (**Implemented & Tested**)
-- **Status:** Implemented & locally verified (35/35 combined backend/PostgreSQL test suite + frontend build PASS; browser E2E and CI run pending push). See [PHASE_7_5_IMPLEMENTATION_REPORT.md](PHASE_7_5_IMPLEMENTATION_REPORT.md).
+### 7.5 Secure Real-Time SSE for Citizen & Operator Queues (**Implemented & Hardened**)
+- **Status:** Implemented & locally verified (37/37 combined backend/PostgreSQL test suite + frontend build PASS; browser E2E and CI run pending push). See [PHASE_7_5_IMPLEMENTATION_REPORT.md](PHASE_7_5_IMPLEMENTATION_REPORT.md).
 - **Problem:** Citizens and operators must poll or manually refresh `/citizen/applications` and `/admin/queue` to see updates made by the other party.
 - **Browser Authentication Constraint:** Native browser `EventSource` does **not** support custom `Authorization` headers.
   - **Prohibited:** **Never** place JWT access tokens or refresh tokens in URL query parameters (`?token=...`).

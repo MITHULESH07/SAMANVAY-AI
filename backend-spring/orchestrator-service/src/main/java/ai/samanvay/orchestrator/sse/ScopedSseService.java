@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -28,10 +29,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * Security guarantees:
  *  - Re-verifies JWT expiry, ACTIVE account status, live role, and (for OPERATOR) active
- *    service assignment + VIEW_APPLICATIONS permission on EVERY poll tick (~2s max revocation lag).
+ *    service assignment + VIEW_APPLICATIONS permission on each completed poll tick.
+ *  - Uses a non-blocking coordinator tick + bounded worker pool with per-stream in-flight
+ *    guards so one slow DB query cannot spawn duplicate overlapping polls for a stream.
  *  - Enforces bounded concurrent connection limits and graceful shutdown cleanup.
  *  - Never puts tokens in URLs or sensitive data in heartbeats/payloads.
  *
+ * Revocation latency depends on pollIntervalMs, worker pool capacity, and DB latency
+ * (it is NOT a hard fixed SLA under database saturation).
  * Delivery semantics: reconnectable at-least-once delivery with Last-Event-ID cursor replay.
  */
 @Service
@@ -74,37 +79,61 @@ public class ScopedSseService {
         public TooManyConnectionsException(String msg) { super(msg); }
     }
 
+    private record StreamSession(
+            SseEmitter emitter,
+            AuthPrincipal principal,
+            Scope scope,
+            AtomicBoolean inFlight,
+            EventCursor[] cursorRef,
+            long[] lastHeartbeat
+    ) {}
+
     private final SamanvayDatabaseService db;
     private final int maxConnections;
+    private final int workerThreads;
     private final long pollIntervalMs;
     private final long heartbeatIntervalMs;
     private final long streamTimeoutMs;
 
     private final AtomicInteger activeConnections = new AtomicInteger(0);
-    private final Set<SseEmitter> activeEmitters = ConcurrentHashMap.newKeySet();
-    private final ScheduledExecutorService scheduler;
+    private final Set<StreamSession> activeSessions = ConcurrentHashMap.newKeySet();
+    private final ScheduledExecutorService coordinator;
+    private final ExecutorService workerPool;
 
     @Autowired
     public ScopedSseService(
             SamanvayDatabaseService db,
             @Value("${samanvay.sse.max-connections:200}") int maxConnections,
+            @Value("${samanvay.sse.worker-threads:8}") int workerThreads,
             @Value("${samanvay.sse.poll-interval-ms:2000}") long pollIntervalMs,
             @Value("${samanvay.sse.heartbeat-interval-ms:15000}") long heartbeatIntervalMs,
             @Value("${samanvay.sse.stream-timeout-ms:300000}") long streamTimeoutMs) {
         this.db = db;
         this.maxConnections = Math.max(1, maxConnections);
+        this.workerThreads = Math.max(1, Math.min(64, workerThreads));
         this.pollIntervalMs = Math.max(500, pollIntervalMs);
         this.heartbeatIntervalMs = Math.max(5000, heartbeatIntervalMs);
         this.streamTimeoutMs = Math.max(10000, streamTimeoutMs);
-        this.scheduler = Executors.newScheduledThreadPool(2, r -> {
-            Thread t = new Thread(r, "samanvay-sse-poller");
+        this.coordinator = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "samanvay-sse-coordinator");
             t.setDaemon(true);
             return t;
         });
+        this.workerPool = Executors.newFixedThreadPool(this.workerThreads, r -> {
+            Thread t = new Thread(r, "samanvay-sse-worker");
+            t.setDaemon(true);
+            return t;
+        });
+        // Single non-blocking coordinator tick dispatches eligible streams to bounded workerPool
+        this.coordinator.scheduleAtFixedRate(this::dispatchPollTick, this.pollIntervalMs, this.pollIntervalMs, TimeUnit.MILLISECONDS);
     }
 
     public ScopedSseService(SamanvayDatabaseService db) {
-        this(db, 200, 2000, 15000, 300000);
+        this(db, 200, 8, 2000, 15000, 300000);
+    }
+
+    public ScopedSseService(SamanvayDatabaseService db, int maxConnections, int workerThreads) {
+        this(db, maxConnections, workerThreads, 60_000, 60_000, 300_000);
     }
 
     public int getActiveConnectionCount() {
@@ -113,11 +142,13 @@ public class ScopedSseService {
 
     @PreDestroy
     public void shutdown() {
-        for (SseEmitter emitter : activeEmitters) {
-            try { emitter.complete(); } catch (Exception ignored) {}
+        coordinator.shutdownNow();
+        for (StreamSession session : activeSessions) {
+            try { session.emitter().complete(); } catch (Exception ignored) {}
         }
-        activeEmitters.clear();
-        scheduler.shutdownNow();
+        activeSessions.clear();
+        activeConnections.set(0);
+        workerPool.shutdownNow();
     }
 
     /**
@@ -130,16 +161,17 @@ public class ScopedSseService {
         }
 
         SseEmitter emitter = new SseEmitter(streamTimeoutMs);
-        activeEmitters.add(emitter);
+        InitialCursor initial = resolveInitialCursor(lastEventIdHeader, Instant.now());
+        StreamSession session = new StreamSession(
+                emitter, principal, scope,
+                new AtomicBoolean(false),
+                new EventCursor[]{initial.cursor},
+                new long[]{System.currentTimeMillis()}
+        );
+        activeSessions.add(session);
 
-        final EventCursor[] cursorRef = new EventCursor[]{resolveInitialCursor(lastEventIdHeader, Instant.now()).cursor};
-        final boolean[] initialReset = new boolean[]{resolveInitialCursor(lastEventIdHeader, Instant.now()).reset};
-        final long[] lastHeartbeat = new long[]{System.currentTimeMillis()};
-        final ScheduledFuture<?>[] futureRef = new ScheduledFuture<?>[1];
         final Runnable cleanup = () -> {
-            ScheduledFuture<?> f = futureRef[0];
-            if (f != null) f.cancel(false);
-            if (activeEmitters.remove(emitter)) {
+            if (activeSessions.remove(session)) {
                 activeConnections.decrementAndGet();
             }
         };
@@ -148,62 +180,82 @@ public class ScopedSseService {
         emitter.onTimeout(() -> { cleanup.run(); emitter.complete(); });
         emitter.onError(ex -> cleanup.run());
 
-        // Send initial connected frame (or cursor-reset notice)
         try {
-            if (initialReset[0]) {
+            if (initial.reset) {
                 emitter.send(SseEmitter.event().name("cursor-reset").data("{\"reason\":\"expired_or_invalid_cursor\"}"));
             }
             emitter.send(SseEmitter.event().name("connected")
-                    .data("{\"scope\":\"" + scope.name() + "\",\"revalidationMs\":" + pollIntervalMs + "}"));
+                    .data("{\"scope\":\"" + scope.name() + "\",\"pollIntervalMs\":" + pollIntervalMs + "}"));
         } catch (IOException e) {
             cleanup.run();
-            return emitter;
         }
+        return emitter;
+    }
 
-        futureRef[0] = scheduler.scheduleAtFixedRate(() -> {
-            if (!activeEmitters.contains(emitter)) {
-                cleanup.run();
-                return;
+    private void dispatchPollTick() {
+        if (activeSessions.isEmpty()) return;
+        for (StreamSession session : activeSessions) {
+            if (!session.inFlight().compareAndSet(false, true)) {
+                continue; // Skip slow stream — never pile up duplicate overlapping polls!
             }
             try {
-                PollResult res = pollEventsOnce(principal, scope, cursorRef[0], Instant.now());
-                if (res.tokenExpired()) {
-                    safeSend(emitter, SseEmitter.event().name("auth-expired").data("{\"reason\":\"token_expired\"}"));
-                    cleanup.run();
-                    emitter.complete();
-                    return;
-                }
-                if (res.authRevoked()) {
-                    safeSend(emitter, SseEmitter.event().name("auth-revoked").data("{\"reason\":\"authorization_revoked\"}"));
-                    cleanup.run();
-                    emitter.complete();
-                    return;
-                }
-                if (res.cursorReset()) {
-                    safeSend(emitter, SseEmitter.event().name("cursor-reset").data("{\"reason\":\"cursor_expired\"}"));
-                }
-                for (SseEventDto ev : res.events()) {
-                    String encodedId = new EventCursor(Instant.parse(ev.occurredAt()), ev.id()).encode();
-                    safeSend(emitter, SseEmitter.event()
-                            .id(encodedId)
-                            .name(ev.eventType())
-                            .data(ev));
-                }
-                cursorRef[0] = res.nextCursor();
-
-                long nowMs = System.currentTimeMillis();
-                if (nowMs - lastHeartbeat[0] >= heartbeatIntervalMs) {
-                    safeSend(emitter, SseEmitter.event().name("heartbeat").data("{\"ts\":" + nowMs + "}"));
-                    lastHeartbeat[0] = nowMs;
-                }
-            } catch (Exception e) {
-                log.debug("SSE stream closed for {}: {}", scope, e.getMessage());
-                cleanup.run();
-                try { emitter.complete(); } catch (Exception ignored) {}
+                workerPool.execute(() -> {
+                    try {
+                        pollSession(session);
+                    } finally {
+                        session.inFlight().set(false);
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                session.inFlight().set(false);
             }
-        }, pollIntervalMs, pollIntervalMs, TimeUnit.MILLISECONDS);
+        }
+    }
 
-        return emitter;
+    private void pollSession(StreamSession session) {
+        if (!activeSessions.contains(session)) return;
+        SseEmitter emitter = session.emitter();
+        Runnable cleanup = () -> {
+            if (activeSessions.remove(session)) {
+                activeConnections.decrementAndGet();
+            }
+        };
+        try {
+            PollResult res = pollEventsOnce(session.principal(), session.scope(), session.cursorRef()[0], Instant.now());
+            if (res.tokenExpired()) {
+                safeSend(emitter, SseEmitter.event().name("auth-expired").data("{\"reason\":\"token_expired\"}"));
+                cleanup.run();
+                emitter.complete();
+                return;
+            }
+            if (res.authRevoked()) {
+                safeSend(emitter, SseEmitter.event().name("auth-revoked").data("{\"reason\":\"authorization_revoked\"}"));
+                cleanup.run();
+                emitter.complete();
+                return;
+            }
+            if (res.cursorReset()) {
+                safeSend(emitter, SseEmitter.event().name("cursor-reset").data("{\"reason\":\"cursor_expired\"}"));
+            }
+            for (SseEventDto ev : res.events()) {
+                String encodedId = new EventCursor(Instant.parse(ev.occurredAt()), ev.id()).encode();
+                safeSend(emitter, SseEmitter.event()
+                        .id(encodedId)
+                        .name(ev.eventType())
+                        .data(ev));
+            }
+            session.cursorRef()[0] = res.nextCursor();
+
+            long nowMs = System.currentTimeMillis();
+            if (nowMs - session.lastHeartbeat()[0] >= heartbeatIntervalMs) {
+                safeSend(emitter, SseEmitter.event().name("heartbeat").data("{\"ts\":" + nowMs + "}"));
+                session.lastHeartbeat()[0] = nowMs;
+            }
+        } catch (Exception e) {
+            log.debug("SSE stream closed for {}: {}", session.scope(), e.getMessage());
+            cleanup.run();
+            try { emitter.complete(); } catch (Exception ignored) {}
+        }
     }
 
     /**

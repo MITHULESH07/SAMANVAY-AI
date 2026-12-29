@@ -90,11 +90,28 @@ export default function OperatorQueue() {
 
   useEffect(() => {
     const path = isAdmin ? "/events/admin" : "/events/operator"
-    return connectScopedSse(path, {
-      onEvent: () => {
-        load()
+    let fallbackTimer = null
+    const stopFallback = () => {
+      if (fallbackTimer) { clearInterval(fallbackTimer); fallbackTimer = null }
+    }
+    const startFallback = () => {
+      if (fallbackTimer) return
+      fallbackTimer = setInterval(() => {
+        if (document.visibilityState === "visible") load()
+      }, 30_000)
+    }
+    const disconnect = connectScopedSse(path, {
+      onEvent: () => load(),
+      onStatusChange: (status) => {
+        if (status === "connected") stopFallback()
+        else if (status === "fallback" || status === "disconnected") startFallback()
       },
+      onRevoked: () => stopFallback(),
     })
+    return () => {
+      disconnect()
+      stopFallback()
+    }
   }, [isAdmin])
 
   const openDetail = async (appId) => {

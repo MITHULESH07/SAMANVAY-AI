@@ -50,7 +50,7 @@ Phase 7.5 implements secure, authorization-scoped Server-Sent Events (SSE) using
 
 ## 4. Security & Revocation Strategy
 
-On **every poll tick** (default `pollIntervalMs = 2000`, so **max ~2s revocation propagation delay**):
+On **each completed poll tick** (target `pollIntervalMs = 2000`; actual latency depends on worker-pool capacity and DB latency — NOT a hard fixed SLA under database saturation):
 1. Checks JWT expiration (`expiresAtEpochSeconds()`). Expired → emits `auth-expired` and closes emitter.
 2. Re-queries `user_accounts.account_status` (`ACTIVE`) and live `user_roles`.
 3. For `OPERATOR`: re-queries active `operator_service_assignments` with `VIEW_APPLICATIONS` permission, filters strictly to authorized `service_code`s, and excludes applications claimed by other operators (except `ADMIN_CLAIM_OVERRIDE` reassignment events).
@@ -58,7 +58,7 @@ On **every poll tick** (default `pollIntervalMs = 2000`, so **max ~2s revocation
 
 ---
 
-## 5. Exact Test & Build Results
+## 5. Exact Test & Build Results (Post-Hardening)
 
 ### PostgreSQL Integration & Unit Tests (`REQUIRE_POSTGRES_IT=true` on `127.0.0.1:5439/samanvay_qa`)
 | Suite | Tests | Failures | Errors | Skipped |
@@ -68,13 +68,11 @@ On **every poll tick** (default `pollIntervalMs = 2000`, so **max ~2s revocation
 | `Phase72DocumentVaultPostgresIntegrationTests` | 9 | 0 | 0 | 0 |
 | `Phase73WorkflowBridgePostgresIntegrationTests` | 4 | 0 | 0 | 0 |
 | `Phase74ReassignmentAndSlaTests` | 6 | 0 | 0 | 0 |
-| `Phase75ScopedSsePostgresIntegrationTests` | 3 | 0 | 0 | 0 |
-| **Total** | **35** | **0** | **0** | **0** |
-
-**Result:** `BUILD SUCCESS` (`53.375 s`, `EXIT 0`).
+| `Phase75ScopedSsePostgresIntegrationTests` | 5 | 0 | 0 | 0 |
+| **Total** | **37** | **0** | **0** | **0** |
 
 ### Frontend Production Build
-- `npm run build` (`vite build`): **EXIT 0** (`1,930` modules, `2.39s`).
+- `npm run build` (`vite build`): **EXIT 0** (`1,930` modules, `2.12s`).
 
 ---
 
