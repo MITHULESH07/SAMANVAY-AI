@@ -191,3 +191,42 @@ Executed against live isolated PostgreSQL 18 (`127.0.0.1:5433/samanvay_qa`) via:
 
 #### C. Manual API & Browser Tests (Cycles 1–4)
 - Cycle 1–4 manual API, RBAC, IDOR, SSE, and real browser workflows remain verified in the sections above (rebuilt frontend `vite build`: `EXIT 0`, 1924 modules; packaged `orchestrator-service`: `EXIT 0`; all 13 isolated QA services `UP`).
+
+---
+
+## Cycle 6 — Lock Ordering, Full Rollback Assertions, Permission Matrix & CI PostgreSQL Workflow
+
+### Hardening Changes Applied
+1. **P1 — Canonical deadlock-free lock ordering across role, account, and assignment mutations**:
+   - `SamanvayDatabaseService.setUserRoles()`: now locks `user_accounts` (`FOR UPDATE`) **before** modifying `user_roles` in a single JDBC transaction.
+   - `SamanvayDatabaseService.updateAccountStatus()`: now locks `user_accounts` (`FOR UPDATE`) before updating `account_status` in a single JDBC transaction.
+   - `OperatorAssignmentRepository.updateAssignment()`: now locks `user_accounts` (`FOR UPDATE`) **before** locking/updating `operator_service_assignments`.
+   - `OperatorTransactionalService.executeAdminReassign()`: locks multiple `user_accounts` rows in deterministic lexicographical `citizen_id` order to prevent AB/BA deadlocks.
+2. **P2 — Full 7-invariant rollback assertions**:
+   - Every `FailureStage` on `executeOperatorTransition` asserts baseline equality for: `application_records.application_status`, `application_records.assigned_operator_id`, `service_operations.operation_status`, `service_requests.overall_status`, `application_status_history` count, `application_execution_events` count, and `audit_logs` count.
+   - Added `adminReassignFailureInjectionRollsBackAllWrites()` covering `AFTER_APP_UPDATE`, `AFTER_HISTORY_INSERT`, `AFTER_EVENT_INSERT`, and `AFTER_AUDIT_INSERT`.
+3. **P3 — Strengthened invalid reassignment target tests**:
+   - `invalidReassignmentTargetsLeaveOwnerAndAuditUnchanged()` verifies owner AND history/event/audit counts remain unchanged for: nonexistent target, citizen target, target lacking `VIEW_APPLICATIONS`, inactive admin, and admin without `ADMIN` role.
+4. **P4 — Permission semantics audit & documentation**:
+   - Created `docs/SECURITY_AUTHORIZATION_MATRIX.md` documenting exact canonical lock order and `ANY` vs `ALL` permission requirements for every operator endpoint.
+   - Added `negativePermissionChecksEnforcedForEveryAction()` verifying `ForbiddenException` for `prepare`, `record-submission`, `request-info`, `approve`, and `reject`.
+5. **P5 — PostgreSQL Integration CI Workflow**:
+   - Added `.github/workflows/postgres-integration-tests.yml` with a `postgres:16` service container, explicit `QA_DB_URL`/`QA_DB_USER`/`QA_DB_PASSWORD`, clean `V1`/`V2`/`V3` migration execution, `REQUIRE_POSTGRES_IT=true` (fails if Postgres unavailable or skipped), Surefire skipped-count assertion, and artifact upload.
+
+### Cycle 6 Evidence Separated by Category
+- **Automated PostgreSQL Integration Tests (`OperatorCycle5PostgresIntegrationTests`):**
+  - Command: `mvn -o -pl orchestrator-service -am test "-Dtest=OperatorCycle5PostgresIntegrationTests" "-Dsurefire.failIfNoSpecifiedTests=false"` (with `REQUIRE_POSTGRES_IT=true`)
+  - Actual Result: **`Tests run: 10, Failures: 0, Errors: 0, Skipped: 0`** (`BUILD SUCCESS`, `30.28 s`, against live `127.0.0.1:5433/samanvay_qa`).
+- **Concurrency Tests (within automated suite):**
+  - `concurrentClaimsAllowExactlyOneWinner` — **PASS**
+  - `concurrentRoleRevocationAndMutationSerializeProperly` — **PASS**
+- **Failure-Injection Tests (within automated suite):**
+  - `failureInjectionRollsBackEveryStageCleanly` (all 6 stages, all 7 invariants) — **PASS**
+  - `adminReassignFailureInjectionRollsBackAllWrites` (all 4 stages) — **PASS**
+- **Frontend Build:** `npm run build` → `vite build` **`EXIT 0`** (1,924 modules, `4.89s`).
+- **CI Execution Result:** Workflow `.github/workflows/postgres-integration-tests.yml` added; remote GitHub Actions execution pending push to `main`.
+- **Browser / Manual API Tests:** Previously verified in Cycles 1–4 against isolated `samanvay_qa` (no UI changes in Cycle 6).
+
+### Remaining Limitations
+- GitHub Actions workflow `.github/workflows/postgres-integration-tests.yml` has not executed on GitHub runners yet (created in this commit).
+- Full production readiness still requires production secret management, TLS/HTTPS (`COOKIE_SECURE=true`), restricted `CORS_ALLOWED_ORIGINS`, and managed PostgreSQL HA/backups.

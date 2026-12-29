@@ -155,25 +155,65 @@ public class OperatorAssignmentRepository {
     }
 
     public OperatorAssignmentDto updateAssignment(String id, List<String> permissions, Boolean active) {
-        String sql = """
-                UPDATE operator_service_assignments
-                SET permissions = COALESCE(?, permissions),
-                    active = COALESCE(?, active),
-                    deactivated_at = CASE WHEN ? = FALSE THEN NOW() WHEN ? = TRUE THEN NULL ELSE deactivated_at END,
-                    updated_at = NOW()
-                WHERE id = ?
-                """;
-        try (Connection conn = db.openConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-            if (permissions != null) ps.setString(1, String.join(",", permissions)); else ps.setNull(1, Types.VARCHAR);
-            if (active != null) ps.setBoolean(2, active); else ps.setNull(2, Types.BOOLEAN);
-            if (active != null) ps.setBoolean(3, active); else ps.setNull(3, Types.BOOLEAN);
-            if (active != null) ps.setBoolean(4, active); else ps.setNull(4, Types.BOOLEAN);
-            ps.setString(5, id);
-            if (ps.executeUpdate() == 0) return null;
-        } catch (SQLException e) {
-            if ("23505".equals(e.getSQLState())) {
-                throw new IllegalStateException("Cannot reactivate assignment: another active assignment already exists for this operator and service.");
+        // Canonical lock order: lock user_accounts BEFORE operator_service_assignments so deactivation /
+        // permission removal strictly serializes with OperatorTransactionalService without deadlocks.
+        try (Connection conn = db.openConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                String operatorId = null;
+                try (PreparedStatement find = conn.prepareStatement("SELECT operator_id FROM operator_service_assignments WHERE id = ?")) {
+                    find.setString(1, id);
+                    try (ResultSet rs = find.executeQuery()) {
+                        if (!rs.next()) {
+                            conn.rollback();
+                            return null;
+                        }
+                        operatorId = rs.getString("operator_id");
+                    }
+                }
+                try (PreparedStatement lockUser = conn.prepareStatement("SELECT citizen_id FROM user_accounts WHERE citizen_id = ? FOR UPDATE")) {
+                    lockUser.setString(1, operatorId);
+                    lockUser.executeQuery();
+                }
+                try (PreparedStatement lockAsg = conn.prepareStatement("SELECT id FROM operator_service_assignments WHERE id = ? FOR UPDATE")) {
+                    lockAsg.setString(1, id);
+                    try (ResultSet rs = lockAsg.executeQuery()) {
+                        if (!rs.next()) {
+                            conn.rollback();
+                            return null;
+                        }
+                    }
+                }
+                String sql = """
+                        UPDATE operator_service_assignments
+                        SET permissions = COALESCE(?, permissions),
+                            active = COALESCE(?, active),
+                            deactivated_at = CASE WHEN ? = FALSE THEN NOW() WHEN ? = TRUE THEN NULL ELSE deactivated_at END,
+                            updated_at = NOW()
+                        WHERE id = ?
+                        """;
+                try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                    if (permissions != null) ps.setString(1, String.join(",", permissions)); else ps.setNull(1, Types.VARCHAR);
+                    if (active != null) ps.setBoolean(2, active); else ps.setNull(2, Types.BOOLEAN);
+                    if (active != null) ps.setBoolean(3, active); else ps.setNull(3, Types.BOOLEAN);
+                    if (active != null) ps.setBoolean(4, active); else ps.setNull(4, Types.BOOLEAN);
+                    ps.setString(5, id);
+                    if (ps.executeUpdate() == 0) {
+                        conn.rollback();
+                        return null;
+                    }
+                }
+                conn.commit();
+            } catch (SQLException e) {
+                try { conn.rollback(); } catch (SQLException ignored) {}
+                if ("23505".equals(e.getSQLState())) {
+                    throw new IllegalStateException("Cannot reactivate assignment: another active assignment already exists for this operator and service.");
+                }
+                throw e;
+            } finally {
+                try { conn.setAutoCommit(true); } catch (SQLException ignored) {}
             }
+        } catch (SQLException e) {
             throw new RuntimeException("Failed to update assignment: " + e.getMessage(), e);
         }
         return findAssignmentById(id);

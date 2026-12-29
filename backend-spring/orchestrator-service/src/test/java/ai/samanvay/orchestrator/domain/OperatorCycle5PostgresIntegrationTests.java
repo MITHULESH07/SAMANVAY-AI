@@ -69,12 +69,19 @@ class OperatorCycle5PostgresIntegrationTests {
             dbAvailable = true;
         } catch (Exception e) {
             dbAvailable = false;
+            if ("true".equalsIgnoreCase(System.getenv("REQUIRE_POSTGRES_IT"))) {
+                fail("REQUIRE_POSTGRES_IT=true but PostgreSQL is unavailable: " + e.getMessage());
+            }
         }
     }
 
     @BeforeEach
     void setupFixture() {
-        Assumptions.assumeTrue(dbAvailable, "Isolated QA PostgreSQL not reachable on 127.0.0.1:5433");
+        if ("true".equalsIgnoreCase(System.getenv("REQUIRE_POSTGRES_IT"))) {
+            assertTrue(dbAvailable, "REQUIRE_POSTGRES_IT=true but PostgreSQL is unavailable");
+        } else {
+            Assumptions.assumeTrue(dbAvailable, "Isolated QA PostgreSQL not reachable on 127.0.0.1:5433");
+        }
         txService.setInjectedFailure(FailureStage.NONE);
         runTag = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         adminId = "ADM-C5-" + runTag;
@@ -213,6 +220,10 @@ class OperatorCycle5PostgresIntegrationTests {
                 FailureStage.AFTER_HISTORY_INSERT,
                 FailureStage.AFTER_EVENT_INSERT,
                 FailureStage.AFTER_AUDIT_INSERT)) {
+            String baseAppStatus = queryAppStatus();
+            String baseOwner = queryAppOwner();
+            String baseOpStatus = queryOperationStatus();
+            String baseReqStatus = queryParentRequestStatus();
             int histBefore = countRows("application_status_history", "application_id", aadhaarAppId);
             int evtBefore = countRows("application_execution_events", "application_id", aadhaarAppId);
             int audBefore = countRows("audit_logs", "resource_id", aadhaarAppId);
@@ -226,12 +237,153 @@ class OperatorCycle5PostgresIntegrationTests {
                     "Expected injected failure at " + stage);
             txService.setInjectedFailure(FailureStage.NONE);
 
-            assertEquals("DRAFT", queryAppStatus(), "Status must roll back at " + stage);
-            assertNull(queryAppOwner(), "Claim owner must roll back at " + stage);
+            assertEquals(baseAppStatus, queryAppStatus(), "application_status must roll back at " + stage);
+            assertEquals(baseOwner, queryAppOwner(), "assigned_operator_id must roll back at " + stage);
+            assertEquals(baseOpStatus, queryOperationStatus(), "operation_status must roll back at " + stage);
+            assertEquals(baseReqStatus, queryParentRequestStatus(), "overall_status must roll back at " + stage);
             assertEquals(histBefore, countRows("application_status_history", "application_id", aadhaarAppId), "History must roll back at " + stage);
             assertEquals(evtBefore, countRows("application_execution_events", "application_id", aadhaarAppId), "Events must roll back at " + stage);
             assertEquals(audBefore, countRows("audit_logs", "resource_id", aadhaarAppId), "Audit must roll back at " + stage);
         }
+    }
+
+    @Test
+    void adminReassignFailureInjectionRollsBackAllWrites() throws Exception {
+        txService.executeOperatorTransition(aadhaarAppId, oprAP, Set.of("VERIFY_DOCUMENTS", "UPDATE_STATUS"),
+                ApplicationStatus.READY_FOR_SUBMISSION, EnumSet.of(ApplicationStatus.DRAFT),
+                null, "prepared", null, null, false, "OPERATOR_APPLICATION_PREPARED", "STATUS_UPDATED", Map.of());
+
+        for (FailureStage stage : List.of(
+                FailureStage.AFTER_APP_UPDATE,
+                FailureStage.AFTER_HISTORY_INSERT,
+                FailureStage.AFTER_EVENT_INSERT,
+                FailureStage.AFTER_AUDIT_INSERT)) {
+            String baseOwner = queryAppOwner();
+            int histBefore = countRows("application_status_history", "application_id", aadhaarAppId);
+            int evtBefore = countRows("application_execution_events", "application_id", aadhaarAppId);
+            int audBefore = countRows("audit_logs", "resource_id", aadhaarAppId);
+
+            txService.setInjectedFailure(stage);
+            assertThrows(IllegalStateException.class, () ->
+                    txService.executeAdminReassign(aadhaarAppId, adminP, oprBId, "rollback reassign " + stage));
+            txService.setInjectedFailure(FailureStage.NONE);
+
+            assertEquals(baseOwner, queryAppOwner(), "Reassign owner must roll back at " + stage);
+            assertEquals(histBefore, countRows("application_status_history", "application_id", aadhaarAppId));
+            assertEquals(evtBefore, countRows("application_execution_events", "application_id", aadhaarAppId));
+            assertEquals(audBefore, countRows("audit_logs", "resource_id", aadhaarAppId));
+        }
+    }
+
+    @Test
+    void invalidReassignmentTargetsLeaveOwnerAndAuditUnchanged() throws Exception {
+        txService.executeOperatorTransition(aadhaarAppId, oprAP, Set.of("VERIFY_DOCUMENTS", "UPDATE_STATUS"),
+                ApplicationStatus.READY_FOR_SUBMISSION, EnumSet.of(ApplicationStatus.DRAFT),
+                null, "prepared", null, null, false, "OPERATOR_APPLICATION_PREPARED", "STATUS_UPDATED", Map.of());
+        int histBefore = countRows("application_status_history", "application_id", aadhaarAppId);
+        int evtBefore = countRows("application_execution_events", "application_id", aadhaarAppId);
+        int audBefore = countRows("audit_logs", "resource_id", aadhaarAppId);
+
+        // 1. Nonexistent target
+        assertThrows(OperatorTransactionalService.NotFoundException.class, () ->
+                txService.executeAdminReassign(aadhaarAppId, adminP, "NO-SUCH-USER", "bad"));
+        // 2. Citizen target
+        assertThrows(BadRequestException.class, () ->
+                txService.executeAdminReassign(aadhaarAppId, adminP, citId, "citizen"));
+        // 3. Target lacking VIEW_APPLICATIONS permission
+        try (Connection conn = db.openConnection()) {
+            exec(conn, "UPDATE operator_service_assignments SET permissions = 'UPDATE_STATUS' WHERE operator_id = ?", oprBId);
+        }
+        assertThrows(ForbiddenException.class, () ->
+                txService.executeAdminReassign(aadhaarAppId, adminP, oprBId, "no view perm"));
+        // 4. Inactive admin
+        try (Connection conn = db.openConnection()) {
+            exec(conn, "UPDATE operator_service_assignments SET permissions = 'VIEW_APPLICATIONS' WHERE operator_id = ?", oprBId);
+            exec(conn, "UPDATE user_accounts SET account_status = 'DISABLED' WHERE citizen_id = ?", adminId);
+        }
+        assertThrows(ForbiddenException.class, () ->
+                txService.executeAdminReassign(aadhaarAppId, adminP, oprBId, "inactive admin"));
+        // 5. Admin without ADMIN role
+        try (Connection conn = db.openConnection()) {
+            exec(conn, "UPDATE user_accounts SET account_status = 'ACTIVE' WHERE citizen_id = ?", adminId);
+            exec(conn, "DELETE FROM user_roles WHERE user_id = ?", adminId);
+        }
+        assertThrows(ForbiddenException.class, () ->
+                txService.executeAdminReassign(aadhaarAppId, adminP, oprBId, "demoted admin"));
+
+        assertEquals(oprAId, queryAppOwner());
+        assertEquals(histBefore, countRows("application_status_history", "application_id", aadhaarAppId));
+        assertEquals(evtBefore, countRows("application_execution_events", "application_id", aadhaarAppId));
+        assertEquals(audBefore, countRows("audit_logs", "resource_id", aadhaarAppId));
+    }
+
+    @Test
+    void negativePermissionChecksEnforcedForEveryAction() throws Exception {
+        try (Connection conn = db.openConnection()) {
+            exec(conn, "UPDATE operator_service_assignments SET permissions = 'VIEW_APPLICATIONS' WHERE operator_id = ?", oprAId);
+        }
+        assertThrows(ForbiddenException.class, () ->
+                txService.executeOperatorTransition(aadhaarAppId, oprAP, Set.of("VERIFY_DOCUMENTS", "UPDATE_STATUS"),
+                        ApplicationStatus.READY_FOR_SUBMISSION, EnumSet.of(ApplicationStatus.DRAFT),
+                        null, "prep", null, null, false, "OPERATOR_APPLICATION_PREPARED", "STATUS_UPDATED", Map.of()));
+        assertThrows(ForbiddenException.class, () ->
+                txService.executeOperatorTransition(aadhaarAppId, oprAP, Set.of("UPDATE_STATUS"),
+                        ApplicationStatus.SUBMITTED, EnumSet.of(ApplicationStatus.READY_FOR_SUBMISSION),
+                        "REF", "sub", null, null, false, "OPERATOR_SUBMISSION_RECORDED", "MANUAL_SUBMISSION_RECORDED", Map.of()));
+        assertThrows(ForbiddenException.class, () ->
+                txService.executeOperatorTransition(aadhaarAppId, oprAP, Set.of("REQUEST_INFORMATION"),
+                        ApplicationStatus.ADDITIONAL_INFO_REQUIRED, EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.UNDER_VERIFICATION),
+                        null, "info", null, "need doc", false, "OPERATOR_INFO_REQUESTED", "STATUS_UPDATED", Map.of()));
+        assertThrows(ForbiddenException.class, () ->
+                txService.executeOperatorTransition(aadhaarAppId, oprAP, Set.of("APPROVE_APPLICATION"),
+                        ApplicationStatus.APPROVED, EnumSet.of(ApplicationStatus.UNDER_VERIFICATION),
+                        "REF", "ok", null, null, true, "OPERATOR_APPROVAL_RECORDED", "APPLICATION_APPROVED", Map.of()));
+        assertThrows(ForbiddenException.class, () ->
+                txService.executeOperatorTransition(aadhaarAppId, oprAP, Set.of("REJECT_APPLICATION"),
+                        ApplicationStatus.REJECTED, EnumSet.of(ApplicationStatus.UNDER_VERIFICATION),
+                        null, "bad", null, null, true, "OPERATOR_REJECTION_RECORDED", "APPLICATION_REJECTED", Map.of()));
+        assertEquals("DRAFT", queryAppStatus());
+    }
+
+    @Test
+    void concurrentRoleRevocationAndMutationSerializeProperly() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch gate = new CountDownLatch(1);
+        Future<String> mutate = pool.submit(() -> {
+            gate.await();
+            try {
+                txService.executeOperatorTransition(aadhaarAppId, oprAP, Set.of("VERIFY_DOCUMENTS", "UPDATE_STATUS"),
+                        ApplicationStatus.READY_FOR_SUBMISSION, EnumSet.of(ApplicationStatus.DRAFT),
+                        null, "race", null, null, false, "OPERATOR_APPLICATION_PREPARED", "STATUS_UPDATED", Map.of());
+                return "MUTATE_OK";
+            } catch (ForbiddenException e) {
+                return "MUTATE_FORBIDDEN";
+            }
+        });
+        Future<String> revoke = pool.submit(() -> {
+            gate.await();
+            db.setUserRoles(oprAId, Set.of("CITIZEN"));
+            return "REVOKE_OK";
+        });
+        gate.countDown();
+        String mr = mutate.get(10, TimeUnit.SECONDS);
+        String rr = revoke.get(10, TimeUnit.SECONDS);
+        pool.shutdown();
+
+        assertEquals("REVOKE_OK", rr);
+        if ("MUTATE_FORBIDDEN".equals(mr)) {
+            assertEquals("DRAFT", queryAppStatus());
+            assertNull(queryAppOwner());
+        } else {
+            assertEquals("MUTATE_OK", mr);
+            assertEquals("READY_FOR_SUBMISSION", queryAppStatus());
+            assertEquals(oprAId, queryAppOwner());
+        }
+        // Subsequent mutation MUST fail because role is revoked
+        assertThrows(ForbiddenException.class, () ->
+                txService.executeOperatorTransition(aadhaarAppId, oprAP, Set.of("UPDATE_STATUS"),
+                        ApplicationStatus.SUBMITTED, EnumSet.of(ApplicationStatus.READY_FOR_SUBMISSION),
+                        "REF", "post-revoke", null, null, false, "OPERATOR_SUBMISSION_RECORDED", "MANUAL_SUBMISSION_RECORDED", Map.of()));
     }
 
     @Test
@@ -297,6 +449,26 @@ class OperatorCycle5PostgresIntegrationTests {
         try (Connection conn = db.openConnection();
              PreparedStatement ps = conn.prepareStatement("SELECT assigned_operator_id FROM application_records WHERE id = ?")) {
             ps.setString(1, aadhaarAppId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    private String queryOperationStatus() throws Exception {
+        try (Connection conn = db.openConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT so.operation_status FROM service_operations so JOIN application_records ar ON ar.service_operation_id = so.id WHERE ar.id = ?")) {
+            ps.setString(1, aadhaarAppId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    private String queryParentRequestStatus() throws Exception {
+        try (Connection conn = db.openConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT overall_status FROM service_requests WHERE id = ?")) {
+            ps.setString(1, reqId);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getString(1) : null;
             }

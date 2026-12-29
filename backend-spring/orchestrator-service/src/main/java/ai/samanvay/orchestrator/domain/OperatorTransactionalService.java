@@ -250,17 +250,30 @@ public class OperatorTransactionalService {
             // 1. Lock application row
             LockedAppRow row = lockApplication(conn, applicationId);
 
-            // 2. Lock & verify calling administrator is ACTIVE + holds ADMIN role INSIDE transaction
-            LockedAccount adminAcc = lockAndLoadAccount(conn, admin.userId());
+            String normalizedNew = (newOperatorId == null || newOperatorId.isBlank()) ? null : newOperatorId.trim();
+
+            // 2. Canonical lock order: when locking two user_accounts rows (admin + target),
+            //    always lock in lexicographical citizen_id order to prevent AB/BA deadlocks.
+            LockedAccount adminAcc;
+            LockedAccount targetAcc = null;
+            if (normalizedNew != null && !normalizedNew.equals(admin.userId())) {
+                if (admin.userId().compareTo(normalizedNew) <= 0) {
+                    adminAcc = lockAndLoadAccount(conn, admin.userId());
+                    targetAcc = lockAndLoadAccount(conn, normalizedNew);
+                } else {
+                    targetAcc = lockAndLoadAccount(conn, normalizedNew);
+                    adminAcc = lockAndLoadAccount(conn, admin.userId());
+                }
+            } else {
+                adminAcc = lockAndLoadAccount(conn, admin.userId());
+            }
+
             if (adminAcc == null || !"ACTIVE".equalsIgnoreCase(adminAcc.status()) || !adminAcc.roles().contains("ADMIN")) {
                 throw new ForbiddenException("Active ADMIN role required for reassignment.");
             }
 
-            String normalizedNew = (newOperatorId == null || newOperatorId.isBlank()) ? null : newOperatorId.trim();
-
-            // 3. Validate target INSIDE transaction with row-level locks (unless unassign or explicit admin self-takeover)
+            // 3. Validate target INSIDE transaction (unless unassign or explicit admin self-takeover)
             if (normalizedNew != null && !normalizedNew.equals(admin.userId())) {
-                LockedAccount targetAcc = lockAndLoadAccount(conn, normalizedNew);
                 if (targetAcc == null) {
                     throw new NotFoundException("Target operator account not found: " + normalizedNew);
                 }

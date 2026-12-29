@@ -456,39 +456,78 @@ public class SamanvayDatabaseService {
         return roles;
     }
 
-    public synchronized void setUserRoles(String userId, Set<String> roles) {
+    public void setUserRoles(String userId, Set<String> roles) {
         if (userId == null || roles == null || roles.isEmpty()) return;
         try (Connection conn = getConnection()) {
             conn.setAutoCommit(false);
-            try (PreparedStatement del = conn.prepareStatement("DELETE FROM user_roles WHERE user_id = ?")) {
-                del.setString(1, userId);
-                del.executeUpdate();
-            }
-            String insertSql = "INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name = ? ON CONFLICT DO NOTHING";
-            try (PreparedStatement ins = conn.prepareStatement(insertSql)) {
-                for (String r : roles) {
-                    Role parsed = Role.fromString(r);
-                    if (parsed != null) {
-                        ins.setString(1, userId);
-                        ins.setString(2, parsed.name());
-                        ins.addBatch();
+            try {
+                // Canonical lock order: lock user_accounts BEFORE modifying user_roles so role revocation
+                // strictly serializes with OperatorTransactionalService (no TOCTOU race).
+                try (PreparedStatement lock = conn.prepareStatement("SELECT citizen_id FROM user_accounts WHERE citizen_id = ? FOR UPDATE")) {
+                    lock.setString(1, userId);
+                    try (ResultSet rs = lock.executeQuery()) {
+                        if (!rs.next()) {
+                            conn.rollback();
+                            throw new IllegalArgumentException("User account not found: " + userId);
+                        }
                     }
                 }
-                ins.executeBatch();
+                try (PreparedStatement del = conn.prepareStatement("DELETE FROM user_roles WHERE user_id = ?")) {
+                    del.setString(1, userId);
+                    del.executeUpdate();
+                }
+                String insertSql = "INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name = ? ON CONFLICT DO NOTHING";
+                try (PreparedStatement ins = conn.prepareStatement(insertSql)) {
+                    for (String r : roles) {
+                        Role parsed = Role.fromString(r);
+                        if (parsed != null) {
+                            ins.setString(1, userId);
+                            ins.setString(2, parsed.name());
+                            ins.addBatch();
+                        }
+                    }
+                    ins.executeBatch();
+                }
+                conn.commit();
+            } catch (RuntimeException | SQLException e) {
+                try { conn.rollback(); } catch (SQLException ignored) {}
+                throw e;
+            } finally {
+                try { conn.setAutoCommit(true); } catch (SQLException ignored) {}
             }
-            conn.commit();
         } catch (SQLException e) {
             throw new RuntimeException("Failed to update user roles: " + e.getMessage(), e);
         }
     }
 
-    public synchronized void updateAccountStatus(String userId, AccountStatus status) {
-        String sql = "UPDATE user_accounts SET account_status = ?, updated_at = ? WHERE citizen_id = ?";
-        try (Connection conn = getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, status.name());
-            ps.setString(2, IdGenerator.nowIso());
-            ps.setString(3, userId);
-            ps.executeUpdate();
+    public void updateAccountStatus(String userId, AccountStatus status) {
+        try (Connection conn = getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                // Canonical lock order: acquire FOR UPDATE on user_accounts so account disabling
+                // strictly serializes with OperatorTransactionalService.
+                try (PreparedStatement lock = conn.prepareStatement("SELECT citizen_id FROM user_accounts WHERE citizen_id = ? FOR UPDATE")) {
+                    lock.setString(1, userId);
+                    try (ResultSet rs = lock.executeQuery()) {
+                        if (!rs.next()) {
+                            conn.rollback();
+                            throw new IllegalArgumentException("User account not found: " + userId);
+                        }
+                    }
+                }
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE user_accounts SET account_status = ?, updated_at = ? WHERE citizen_id = ?")) {
+                    ps.setString(1, status.name());
+                    ps.setString(2, IdGenerator.nowIso());
+                    ps.setString(3, userId);
+                    ps.executeUpdate();
+                }
+                conn.commit();
+            } catch (RuntimeException | SQLException e) {
+                try { conn.rollback(); } catch (SQLException ignored) {}
+                throw e;
+            } finally {
+                try { conn.setAutoCommit(true); } catch (SQLException ignored) {}
+            }
         } catch (SQLException e) {
             throw new RuntimeException("Failed to update account status: " + e.getMessage(), e);
         }
