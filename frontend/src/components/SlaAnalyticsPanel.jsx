@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { Clock, AlertTriangle, CheckCircle2, XCircle, RefreshCw, ArrowRight, Users } from "lucide-react"
 import { getAdminSlaAnalytics } from "../services/adminApi"
+import { connectScopedSse } from "../services/sseClient"
 import Badge from "./ui/Badge"
 import Button from "./ui/Button"
 
@@ -35,6 +36,14 @@ export default function SlaAnalyticsPanel() {
   useEffect(() => {
     load()
   }, [serviceCode])
+
+  useEffect(() => {
+    return connectScopedSse("/events/admin", {
+      onEvent: () => {
+        load()
+      },
+    })
+  }, [serviceCode, fromDate, toDate])
 
   const kpis = data
     ? [

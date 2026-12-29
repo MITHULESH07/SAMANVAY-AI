@@ -19,7 +19,7 @@
 2. **Secure Document Vault & Application Attachment UI (Implemented & Tested — 7.2):** `V6__secure_document_vault.sql`, `DocumentStorageProvider` (`LOCAL_PRIVATE` tested; `S3_COMPATIBLE_SSE_KMS` contract deployment-dependent), `MalwareScannerProvider` (`LOCAL_DEV_EICAR` tested; `CLAMAV` deployment-dependent), `FileContentValidator`, `DocumentVaultService`, `DocumentVaultController`, `ApplicationDocumentsCard.jsx`, and `OperatorQueue.jsx` manual doc verification are *implemented and verified* (see `docs/PHASE_7_2_IMPLEMENTATION_REPORT.md`).
 3. **AI Workspace → Structured Application Bridge (Implemented & Tested — 7.3):** `V5__workflow_bridge_idempotency.sql`, `TrustedServiceCatalog`, `WorkflowBridgeService`, `WorkflowBridgeController`, `WorkflowConfirmCard.jsx`, and `Phase73WorkflowBridgePostgresIntegrationTests` are *implemented and verified* (see `docs/PHASE_7_3_IMPLEMENTATION_REPORT.md`).
 4. **Admin Reassignment Modal & SLA Analytics (Implemented & Tested — 7.4):** `V7__sla_policies.sql`, `SlaDtos.java`, `SlaAnalyticsService`, `SlaAndReassignmentController`, `ReassignApplicationModal.jsx`, and `SlaAnalyticsPanel.jsx` are *implemented and verified* (see `docs/PHASE_7_4_IMPLEMENTATION_REPORT.md`).
-5. **Scoped Real-Time SSE for Queues & Applications (Planned — 7.5):** Workspace orchestration SSE exists; scoped application/operator event streams without URL-embedded tokens are *not yet implemented*.
+5. **Scoped Real-Time SSE for Queues & Applications (Implemented & Tested — 7.5):** `V8__sse_event_cursor_indexes.sql`, `SseEventDto`, `ScopedSseService`, `ScopedSseController`, `sseClient.js` (`fetch()` + `ReadableStream` + `Authorization: Bearer`), and UI integrations are *implemented and verified* (see `docs/PHASE_7_5_IMPLEMENTATION_REPORT.md`).
 
 ---
 
@@ -147,8 +147,8 @@
 
 ---
 
-### 7.5 Secure Real-Time SSE for Citizen & Operator Queues
-- **Status:** Planned (not yet implemented or tested).
+### 7.5 Secure Real-Time SSE for Citizen & Operator Queues (**Implemented & Tested**)
+- **Status:** Implemented & locally verified (35/35 combined backend/PostgreSQL test suite + frontend build PASS; browser E2E and CI run pending push). See [PHASE_7_5_IMPLEMENTATION_REPORT.md](PHASE_7_5_IMPLEMENTATION_REPORT.md).
 - **Problem:** Citizens and operators must poll or manually refresh `/citizen/applications` and `/admin/queue` to see updates made by the other party.
 - **Browser Authentication Constraint:** Native browser `EventSource` does **not** support custom `Authorization` headers.
   - **Prohibited:** **Never** place JWT access tokens or refresh tokens in URL query parameters (`?token=...`).

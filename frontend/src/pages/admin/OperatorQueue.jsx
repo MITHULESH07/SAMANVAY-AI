@@ -30,6 +30,7 @@ import ErrorBanner from "../../components/ui/ErrorBanner"
 import SectionHeader from "../../components/ui/SectionHeader"
 import ReassignApplicationModal from "../../components/ReassignApplicationModal"
 import { hasRole } from "../../services/api"
+import { connectScopedSse } from "../../services/sseClient"
 
 function toneOf(status) {
   const s = String(status || "").toUpperCase()
@@ -86,6 +87,15 @@ export default function OperatorQueue() {
   }
 
   useEffect(() => { load() }, [filterService, filterStatus])
+
+  useEffect(() => {
+    const path = isAdmin ? "/events/admin" : "/events/operator"
+    return connectScopedSse(path, {
+      onEvent: () => {
+        load()
+      },
+    })
+  }, [isAdmin])
 
   const openDetail = async (appId) => {
     setError(null)

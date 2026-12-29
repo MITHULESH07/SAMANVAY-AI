@@ -108,3 +108,13 @@ Strictly `ADMIN`-only (JWT-derived identity; zero sensitive citizen identity dat
 | `GET` | `/api/admin/analytics/sla?serviceCode=&fromDate=&toDate=&page=0&size=20` | `ADMIN` | Live batched SLA analytics (exact SQL `totalMatchingApplicationCount`, deterministic `ORDER BY created_at DESC, id DESC LIMIT 10000`, `datasetTruncated` + `processedApplicationCount`, chunked `ANY(?)` history lookup). Returns `stageBreakdown` (including `missingTimestampCount` — missing history never yields `WITHIN_SLA`) and deterministically sorted `operatorWorkload`. Strict ISO `YYYY-MM-DD` validation on `fromDate`/`toDate` (UTC `created_at`, max 366 days). |
 | `GET` | `/api/admin/sla/policies` | `ADMIN` | Lists configured operational SLA policies (not official government timelines). |
 | `PUT` | `/api/admin/sla/policies` | `ADMIN` | Atomically creates/updates an SLA policy and writes its `audit_logs` entry inside one PostgreSQL transaction. |
+
+## 10. Scoped Real-Time SSE (Phase 7.5)
+
+All endpoints require **`Authorization: Bearer <JWT>`** (zero tokens accepted in URL query parameters). Consumed via `fetch()` + `ReadableStream` (`frontend/src/services/sseClient.js`). Supports `Last-Event-ID` cursor replay (24h window, deterministic `(occurred_at ASC, id ASC)` order), heartbeats (`15s`), and continuous authorization/expiry revalidation on every poll tick (`~2s` max revocation lag).
+
+| Method | Path | Auth | Scope |
+|--------|------|------|-------|
+| `GET` | `/api/events/citizen` | `CITIZEN` | Authenticated citizen's own `notifications` only. |
+| `GET` | `/api/events/operator` | `OPERATOR` | `application_execution_events` for actively assigned services with `VIEW_APPLICATIONS` permission only (excluding other operators' claimed apps except `ADMIN_CLAIM_OVERRIDE`). |
+| `GET` | `/api/events/admin` | `ADMIN` | Platform operational `application_execution_events`. |

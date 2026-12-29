@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { Bell, Check, CheckCircle2, AlertTriangle, XCircle } from "lucide-react"
 import { getCitizenToken, getNotifications, hasRole, markNotificationRead } from "../services/api"
+import { connectScopedSse } from "../services/sseClient"
 import { cn } from "../utils/cn"
 
 const POLL_INTERVAL_MS = 30_000
@@ -52,9 +53,29 @@ export default function NotificationBell() {
     setLoading(true)
     fetchLatest().finally(() => setLoading(false))
 
-    const intervalId = setInterval(() => {
-      if (document.visibilityState === "visible") fetchLatest()
-    }, POLL_INTERVAL_MS)
+    let intervalId = null
+    const startPolling = () => {
+      if (intervalId) return
+      intervalId = setInterval(() => {
+        if (document.visibilityState === "visible") fetchLatest()
+      }, POLL_INTERVAL_MS)
+    }
+    const stopPolling = () => {
+      if (intervalId) {
+        clearInterval(intervalId)
+        intervalId = null
+      }
+    }
+
+    // Prefer fetch-based scoped SSE; fall back to 30s polling only while SSE is disconnected.
+    const disconnectSse = connectScopedSse("/events/citizen", {
+      onEvent: () => fetchLatest(),
+      onStatusChange: (status) => {
+        if (status === "connected") stopPolling()
+        else if (status === "fallback" || status === "disconnected") startPolling()
+      },
+      onRevoked: () => stopPolling(),
+    })
 
     const onVisibility = () => {
       if (document.visibilityState === "visible") fetchLatest()
@@ -62,7 +83,8 @@ export default function NotificationBell() {
     document.addEventListener("visibilitychange", onVisibility)
 
     return () => {
-      clearInterval(intervalId)
+      disconnectSse()
+      stopPolling()
       document.removeEventListener("visibilitychange", onVisibility)
       if (abortRef.current) abortRef.current.abort()
     }
