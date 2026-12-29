@@ -324,6 +324,7 @@ class Phase72DocumentVaultPostgresIntegrationTests {
 
     @Test
     void testProdProfileRefusesDevScannerAndClamAvProtocolHandling() throws Exception {
+        // Production profile refuses LOCAL_DEV_EICAR and LOCAL_PRIVATE
         MockEnvironment prodEnv = new MockEnvironment().withProperty("dummy", "1");
         prodEnv.setActiveProfiles("production");
         assertThrows(IllegalStateException.class, () -> new DocumentVaultService(
@@ -331,6 +332,19 @@ class Phase72DocumentVaultPostgresIntegrationTests {
                 "LOCAL_PRIVATE", tempDir.resolve("p").toString(), "", "", "",
                 5 * 1024 * 1024L, 12, 50, 8192, 16_000_000L, 365,
                 "LOCAL_DEV_EICAR", "127.0.0.1", 3310, 1000));
+
+        // Phase 7.7 (F-76-03): Unknown storage provider & unconfigured S3 MUST fail startup (zero silent fallback!)
+        MockEnvironment devEnv = new MockEnvironment();
+        assertThrows(IllegalStateException.class, () -> new DocumentVaultService(
+                db, new TrustedServiceCatalog(), new ObjectMapper(), devEnv,
+                "UNKNOWN_TYPO_PROVIDER", tempDir.resolve("u").toString(), "", "", "",
+                5 * 1024 * 1024L, 12, 50, 8192, 16_000_000L, 365,
+                "FAIL_CLOSED", "127.0.0.1", 3310, 1000));
+        assertThrows(IllegalStateException.class, () -> new DocumentVaultService(
+                db, new TrustedServiceCatalog(), new ObjectMapper(), devEnv,
+                "S3_COMPATIBLE", tempDir.resolve("s3").toString(), "", "", "",
+                5 * 1024 * 1024L, 12, 50, 8192, 16_000_000L, 365,
+                "FAIL_CLOSED", "127.0.0.1", 3310, 1000));
 
         // Unavailable port fails closed
         assertEquals(MalwareScannerProvider.ScanStatus.SCAN_FAILED,

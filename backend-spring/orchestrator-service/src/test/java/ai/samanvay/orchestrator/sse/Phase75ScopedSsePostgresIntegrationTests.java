@@ -236,6 +236,80 @@ class Phase75ScopedSsePostgresIntegrationTests {
         assertEquals(0, limited.getActiveConnectionCount());
     }
 
+    @Test
+    void testF7604DispatchPollTickHandlesBoundedPoolAndCleanRetry() throws Exception {
+        ScopedSseService bounded = new ScopedSseService(db, 1, 1);
+        long futureExp = Instant.now().plus(Duration.ofMinutes(15)).getEpochSecond();
+        AuthPrincipal pAdm = new AuthPrincipal(adm, adm.toLowerCase() + "@t.local", "Adm", Set.of("ADMIN"), "s4", "samanvay-ai", futureExp);
+
+        bounded.openStream(pAdm, Scope.ADMIN, null);
+        assertEquals(1, bounded.getActiveConnectionCount());
+
+        java.lang.reflect.Field poolField = ScopedSseService.class.getDeclaredField("workerPool");
+        poolField.setAccessible(true);
+        java.util.concurrent.ThreadPoolExecutor pool = (java.util.concurrent.ThreadPoolExecutor) poolField.get(bounded);
+
+        java.lang.reflect.Field sessionsField = ScopedSseService.class.getDeclaredField("activeSessions");
+        sessionsField.setAccessible(true);
+        Set<?> sessions = (Set<?>) sessionsField.get(bounded);
+        Object session = sessions.iterator().next();
+        java.lang.reflect.Method inFlightMethod = session.getClass().getDeclaredMethod("inFlight");
+        inFlightMethod.setAccessible(true);
+        java.util.concurrent.atomic.AtomicBoolean inFlight = (java.util.concurrent.atomic.AtomicBoolean) inFlightMethod.invoke(session);
+
+        // Verify queue capacity is genuinely bounded to maxConnections (1)
+        assertEquals(1, pool.getQueue().remainingCapacity());
+
+        java.util.concurrent.CountDownLatch workerStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseBlocker = new java.util.concurrent.CountDownLatch(1);
+
+        // 1. Occupy the single worker thread
+        pool.execute(() -> {
+            workerStarted.countDown();
+            try {
+                releaseBlocker.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertTrue(workerStarted.await(5, java.util.concurrent.TimeUnit.SECONDS), "Worker thread did not start in time");
+
+        // 2. Fill the bounded ArrayBlockingQueue(1)
+        pool.execute(() -> {
+            try {
+                releaseBlocker.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertEquals(0, pool.getQueue().remainingCapacity(), "Bounded queue must be completely full");
+
+        // 3. dispatchPollTick() MUST hit RejectedExecutionException and reset inFlight back to false
+        assertFalse(inFlight.get());
+        bounded.dispatchPollTick();
+        assertFalse(inFlight.get(), "Rejected dispatch must reset session.inFlight() back to false");
+        assertEquals(1, bounded.getActiveConnectionCount(), "Rejected dispatch must not drop active connection count");
+
+        // 4. Release capacity and wait deterministically for worker queue to drain
+        releaseBlocker.countDown();
+        java.util.concurrent.CountDownLatch drained = new java.util.concurrent.CountDownLatch(1);
+        pool.execute(drained::countDown);
+        assertTrue(drained.await(5, java.util.concurrent.TimeUnit.SECONDS), "Worker queue did not drain after release");
+
+        // 5. Subsequent dispatchPollTick() must accept and run the session cleanly
+        bounded.dispatchPollTick();
+        java.util.concurrent.CountDownLatch retryDone = new java.util.concurrent.CountDownLatch(1);
+        pool.execute(retryDone::countDown);
+        assertTrue(retryDone.await(5, java.util.concurrent.TimeUnit.SECONDS), "Retried poll task did not complete");
+        assertFalse(inFlight.get(), "Completed retry must reset session.inFlight() back to false");
+        assertEquals(1, bounded.getActiveConnectionCount());
+
+        // 6. Shutdown cleans up active connections and worker pool
+        bounded.shutdown();
+        assertEquals(0, bounded.getActiveConnectionCount());
+        assertTrue(pool.isShutdown(), "Worker pool must be shut down");
+    }
+
     private void seedUser(Connection conn, String id, String email, String role, String status) throws SQLException {
         exec(conn, "INSERT INTO user_accounts (citizen_id, email, name, password_hash, salt, account_status, password_algo) VALUES (?, ?, ?, 'x', '', ?, 'BCRYPT')",
                 id, email, "Synthetic " + role, status);

@@ -22,7 +22,6 @@ import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Gateway security layer:
@@ -36,7 +35,6 @@ public class SecurityHeadersAndAuthFilter implements GlobalFilter, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(SecurityHeadersAndAuthFilter.class);
 
-    private static final Pattern SSE_EVENTS_PATH = Pattern.compile("^/api/orchestrate/[^/]+/events$");
     private static final Set<String> PUBLIC_EXACT_PATHS = Set.of(
             "/api/health",
             "/api/auth/register",
@@ -107,14 +105,8 @@ public class SecurityHeadersAndAuthFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange.mutate().request(sanitized).build());
         }
 
-        // Extract JWT (query param allowed ONLY for SSE event stream)
+        // Extract JWT strictly from Authorization Bearer header (no query-string tokens)
         String token = SecurityConstants.extractBearerToken(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
-        if (token == null && SSE_EVENTS_PATH.matcher(path).matches()) {
-            String queryToken = request.getQueryParams().getFirst("token");
-            if (queryToken != null && !queryToken.isBlank()) {
-                token = queryToken.trim();
-            }
-        }
 
         AuthPrincipal principal = jwtTokenUtil.verifyAccessToken(token);
         if (principal == null) {

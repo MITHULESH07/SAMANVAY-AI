@@ -148,7 +148,14 @@
 ---
 
 ### 7.5 Secure Real-Time SSE for Citizen & Operator Queues (**Implemented & Hardened**)
-- **Status:** Implemented & locally verified (37/37 combined backend/PostgreSQL test suite + frontend build PASS; browser E2E and CI run pending push). See [PHASE_7_5_IMPLEMENTATION_REPORT.md](PHASE_7_5_IMPLEMENTATION_REPORT.md).
+- **Status:** Implemented & locally verified (37/37 combined backend/PostgreSQL test suite + frontend build PASS; GitHub Actions `52607214156` & `52607214180` green on `18a354d`). See [PHASE_7_5_IMPLEMENTATION_REPORT.md](PHASE_7_5_IMPLEMENTATION_REPORT.md).
+
+---
+
+### 7.6 Full-System Integration, Security & Reliability Audit (**Complete**)
+- **Status:** Audit completed against commit `18a354d9b269adfe624010fa92b4e97ec6b269a2`. All Phase 7.1–7.5 modules and CI workflows pass (`37/37` PostgreSQL tests, `0` skipped).
+- **Phase 7.7 Remediations Implemented (Uncommitted):** All 3 P1 findings (`F-76-01`, `F-76-02`, `F-76-03`) and both P2 security/reliability findings (`F-76-04`, `F-76-05`) are resolved and locally verified (`40/40` strict PostgreSQL tests, `0` skipped; `12/12` Maven modules `BUILD SUCCESS` with `104` tests run, `103` passed, `0` failures, `0` errors, `1` skipped `PostgresAuthIntegrationTests`; frontend build `1,930` modules). Remaining deferred: `F-76-06` (end-to-end streaming above `5 MB`), `F-76-07` (scheduled reconciler trigger), `F-76-08` (operator `/login` redirect UX).
+- **Reports:** [PHASE_7_6_FULL_SYSTEM_AUDIT.md](PHASE_7_6_FULL_SYSTEM_AUDIT.md) · [PHASE_7_6_REMEDIATION_PLAN.md](PHASE_7_6_REMEDIATION_PLAN.md).
 - **Problem:** Citizens and operators must poll or manually refresh `/citizen/applications` and `/admin/queue` to see updates made by the other party.
 - **Browser Authentication Constraint:** Native browser `EventSource` does **not** support custom `Authorization` headers.
   - **Prohibited:** **Never** place JWT access tokens or refresh tokens in URL query parameters (`?token=...`).

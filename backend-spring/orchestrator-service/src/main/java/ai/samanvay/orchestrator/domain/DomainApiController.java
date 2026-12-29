@@ -24,11 +24,19 @@ public class DomainApiController {
 
     private final DomainDataRepository repo;
     private final DomainLifecycleService lifecycle;
+    private final OperatorAssignmentRepository assignRepo;
+    private final OperatorTransactionalService txService;
     private final SamanvayDatabaseService db;
 
-    public DomainApiController(DomainDataRepository repo, DomainLifecycleService lifecycle, SamanvayDatabaseService db) {
+    public DomainApiController(DomainDataRepository repo,
+                               DomainLifecycleService lifecycle,
+                               OperatorAssignmentRepository assignRepo,
+                               OperatorTransactionalService txService,
+                               SamanvayDatabaseService db) {
         this.repo = repo;
         this.lifecycle = lifecycle;
+        this.assignRepo = assignRepo;
+        this.txService = txService;
         this.db = db;
     }
 
@@ -189,9 +197,12 @@ public class DomainApiController {
     public ResponseEntity<?> listRequests() {
         AuthPrincipal p = requirePrincipal();
         if (p == null) return unauthorized();
-        String citizenFilter = (p.isAdmin() || p.isOperator()) ? null : p.userId();
-        List<ServiceRequestDto> requests = repo.listRequestsByCitizen(citizenFilter);
-        return ResponseEntity.ok(Map.of("success", true, "requests", requests));
+        if (p.isAdmin()) {
+            return ResponseEntity.ok(Map.of("success", true, "requests", repo.listRequestsByCitizen(null)));
+        }
+        // Phase 7.7 (F-76-01): Citizens and non-admin operators only see requests owned by themselves here.
+        // Operators must use /api/operator/applications for service-scoped queue access.
+        return ResponseEntity.ok(Map.of("success", true, "requests", repo.listRequestsByCitizen(p.userId())));
     }
 
     @GetMapping("/api/requests/{requestId}")
@@ -230,9 +241,18 @@ public class DomainApiController {
     public ResponseEntity<?> listApplications() {
         AuthPrincipal p = requirePrincipal();
         if (p == null) return unauthorized();
-        String citizenFilter = (p.isAdmin() || p.isOperator()) ? null : p.userId();
-        List<ApplicationRecordDto> apps = repo.listApplications(citizenFilter);
-        return ResponseEntity.ok(apps);
+        if (p.isAdmin()) {
+            return ResponseEntity.ok(repo.listApplications(null));
+        }
+        if (p.isOperator() && !p.roles().contains("CITIZEN")) {
+            Set<String> allowedServices = getAuthorizedOperatorServices(p.userId());
+            if (allowedServices.isEmpty()) return ResponseEntity.ok(List.of());
+            List<ApplicationRecordDto> filtered = repo.listApplications(null).stream()
+                    .filter(a -> allowedServices.contains(a.serviceCode().toUpperCase()))
+                    .toList();
+            return ResponseEntity.ok(filtered);
+        }
+        return ResponseEntity.ok(repo.listApplications(p.userId()));
     }
 
     @GetMapping("/api/applications/{applicationId}")
@@ -241,7 +261,7 @@ public class DomainApiController {
         if (p == null) return unauthorized();
         ApplicationRecordDto app = repo.findApplicationById(applicationId);
         if (app == null) return notFound("Application not found.");
-        if (!canReadCitizen(p, app.citizenId())) return forbidden("Not authorized to view this application.");
+        if (!canReadApplication(p, app)) return forbidden("Not authorized to view this application.");
         return ResponseEntity.ok(enrichApplicationForView(app));
     }
 
@@ -282,8 +302,8 @@ public class DomainApiController {
         if (p == null) return unauthorized();
         ApplicationRecordDto app = repo.findApplicationById(applicationId);
         if (app == null) return notFound("Application not found.");
-        if (!canReadCitizen(p, app.citizenId())) return forbidden("Not authorized to view application history.");
-        boolean includeInternal = p.isAdmin() || p.isOperator();
+        if (!canReadApplication(p, app)) return forbidden("Not authorized to view application history.");
+        boolean includeInternal = p.isAdmin() || (p.isOperator() && !p.isOwner(app.citizenId()));
         return ResponseEntity.ok(Map.of("success", true, "history", repo.listApplicationHistory(app.id(), includeInternal)));
     }
 
@@ -304,27 +324,53 @@ public class DomainApiController {
             return badRequest("Invalid application status: " + statusStr);
         }
 
-        // Citizens may only cancel their own draft/pending applications;
-        // verification/approval/submission transitions require OPERATOR or ADMIN.
+        // Citizens may only cancel their own draft/pending applications.
         if (!p.isAdmin() && !p.isOperator()) {
             if (!p.isOwner(existing.citizenId()) || target != ApplicationStatus.CANCELLED) {
                 return forbidden("Only authorized operators or admins may record application verification or status transitions.");
             }
+            try {
+                ApplicationRecordDto updated = lifecycle.transitionApplicationStatus(
+                        existing.id(), ApplicationStatus.CANCELLED, null, str(body.get("remarks")), null, p);
+                return ResponseEntity.ok(Map.of("success", true, "application", updated));
+            } catch (IllegalStateException e) {
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(AuthDtos.ApiErrorResponse.of("INVALID_STATUS_TRANSITION", e.getMessage()));
+            }
         }
 
+        // Phase 7.7 (F-76-02): ALL operator/admin mutations MUST flow through OperatorTransactionalService
+        // so active account, service assignment, permission, claim ownership, history, events, notifications,
+        // and audit logging execute atomically inside one transaction.
+        Set<String> requiredPerms = switch (target) {
+            case APPROVED -> Set.of("APPROVE_APPLICATION");
+            case REJECTED -> Set.of("REJECT_APPLICATION");
+            case ADDITIONAL_INFO_REQUIRED -> Set.of("REQUEST_INFORMATION");
+            case UNDER_VERIFICATION -> Set.of("VERIFY_DOCUMENTS", "UPDATE_STATUS");
+            default -> Set.of("UPDATE_STATUS");
+        };
         try {
-            ApplicationRecordDto updated = lifecycle.transitionApplicationStatus(
-                    existing.id(), target,
+            txService.executeOperatorTransition(
+                    existing.id(), p, requiredPerms, target, null,
                     str(body.get("externalPortalReference")),
                     str(body.get("remarks")),
-                    (p.isAdmin() || p.isOperator()) ? str(body.get("internalRemarks")) : null,
-                    p
+                    str(body.get("internalRemarks")),
+                    target == ApplicationStatus.ADDITIONAL_INFO_REQUIRED ? str(body.get("remarks")) : null,
+                    target == ApplicationStatus.APPROVED || target == ApplicationStatus.REJECTED,
+                    "LEGACY_STATUS_UPDATE_" + target.name(),
+                    "STATUS_UPDATED",
+                    Map.of("endpoint", "POST /api/applications/{id}/status")
             );
-            return ResponseEntity.ok(Map.of("success", true, "application", updated));
-        } catch (IllegalStateException e) {
+            return ResponseEntity.ok(Map.of("success", true, "application", repo.findApplicationById(existing.id())));
+        } catch (OperatorTransactionalService.ClaimConflictException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(AuthDtos.ApiErrorResponse.of("ALREADY_CLAIMED", e.getMessage()));
+        } catch (OperatorTransactionalService.ForbiddenException e) {
+            return forbidden(e.getMessage());
+        } catch (OperatorTransactionalService.InvalidTransitionException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(AuthDtos.ApiErrorResponse.of("INVALID_STATUS_TRANSITION", e.getMessage()));
-        } catch (NoSuchElementException e) {
+        } catch (OperatorTransactionalService.NotFoundException e) {
             return notFound(e.getMessage());
         }
     }
@@ -451,8 +497,25 @@ public class DomainApiController {
         return CitizenJwtFilter.currentPrincipal();
     }
 
+    /**
+     * Phase 7.7 (F-76-01): Strict citizen/admin ownership check — operators may NO LONGER
+     * read arbitrary citizen requests, consents, or legacy document metadata across services.
+     */
     private boolean canReadCitizen(AuthPrincipal p, String ownerId) {
-        return p.isOwner(ownerId) || p.isAdmin() || p.isOperator();
+        return p.isOwner(ownerId) || p.isAdmin();
+    }
+
+    private boolean canReadApplication(AuthPrincipal p, ApplicationRecordDto app) {
+        if (p.isOwner(app.citizenId()) || p.isAdmin()) return true;
+        if (!p.isOperator()) return false;
+        return getAuthorizedOperatorServices(p.userId()).contains(app.serviceCode().toUpperCase());
+    }
+
+    private Set<String> getAuthorizedOperatorServices(String operatorId) {
+        return assignRepo.listAssignments(operatorId, null, true).stream()
+                .filter(a -> a.active() && a.permissions() != null && a.permissions().contains("VIEW_APPLICATIONS"))
+                .map(a -> a.serviceCode().toUpperCase())
+                .collect(java.util.stream.Collectors.toSet());
     }
 
     private ResponseEntity<AuthDtos.ApiErrorResponse> unauthorized() {

@@ -209,12 +209,6 @@ export async function citizenCheckAuth() {
   }
 }
 
-export function getEventsUrl(requestId) {
-  const token = getCitizenToken();
-  const baseUrl = `${BASE}/orchestrate/${encodeURIComponent(requestId)}/events`;
-  return token ? `${baseUrl}?token=${encodeURIComponent(token)}` : baseUrl;
-}
-
 export async function orchestrate(query, citizen = null) {
   let safeCitizen = null;
   if (citizen && typeof citizen === "object") {

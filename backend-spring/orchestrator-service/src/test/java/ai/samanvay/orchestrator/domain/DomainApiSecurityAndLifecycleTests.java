@@ -42,6 +42,8 @@ class DomainApiSecurityAndLifecycleTests {
 
     @MockitoBean private DomainDataRepository repo;
     @MockitoBean private DomainLifecycleService lifecycle;
+    @MockitoBean private OperatorAssignmentRepository assignRepo;
+    @MockitoBean private OperatorTransactionalService txService;
     @MockitoBean private SamanvayDatabaseService db;
 
     private String citizenAToken;
@@ -130,8 +132,9 @@ class DomainApiSecurityAndLifecycleTests {
         ApplicationRecordDto approvedApp = new ApplicationRecordDto(
                 "APP-1", "AP-1", "OPR-1", "REQ-1", "CIT-A", "AADHAAR", "UID-EXT-1", "APPROVED", "now", "now", "now", "now", "now", 2, List.of());
         when(repo.findApplicationById("APP-1")).thenReturn(approvedApp);
-        when(lifecycle.transitionApplicationStatus(eq("APP-1"), eq(ApplicationStatus.DRAFT), anyString(), anyString(), any(), any()))
-                .thenThrow(new IllegalStateException("Invalid status transition from APPROVED to DRAFT"));
+        org.mockito.Mockito.doThrow(new OperatorTransactionalService.InvalidTransitionException("Invalid status transition from APPROVED to DRAFT"))
+                .when(txService).executeOperatorTransition(
+                        eq("APP-1"), any(), any(), eq(ApplicationStatus.DRAFT), any(), any(), any(), any(), any(), anyBoolean(), anyString(), anyString(), any());
 
         mockMvc.perform(post("/api/applications/APP-1/status")
                         .header("Authorization", "Bearer " + operatorToken)

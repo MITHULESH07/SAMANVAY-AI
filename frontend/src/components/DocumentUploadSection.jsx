@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react"
-import { verifyDocument, getEventsUrl, getDocumentTemplates } from "../services/api"
+import { verifyDocument, getDocumentTemplates } from "../services/api"
+import { connectScopedSse } from "../services/sseClient"
 import {
   Upload,
   FileCheck,
@@ -37,7 +38,7 @@ export default function DocumentUploadSection({ requestId }) {
     return () => {
       if (eventSourceRef.current) eventSourceRef.current.close()
     }
-  }, [])
+  }, [requestId])
 
   const selectFile = (selected) => {
     if (!selected) return
@@ -82,18 +83,28 @@ export default function DocumentUploadSection({ requestId }) {
     setCitizenStep("Uploading your document...")
 
     const activeReqId = requestId || `REQ-DOC-${Date.now()}`
-    const es = new EventSource(getEventsUrl(activeReqId))
-    eventSourceRef.current = es
-
-    es.addEventListener("document_upload_started", () => setCitizenStep("Uploading your document..."))
-    es.addEventListener("document_upload_completed", () => setCitizenStep("Reading your document..."))
-    es.addEventListener("document_processing_started", () => setCitizenStep("Reading your document..."))
-    es.addEventListener("document_classification_started", () => setCitizenStep("Identifying document type..."))
-    es.addEventListener("document_extraction_started", () => setCitizenStep("Checking required information..."))
-    es.addEventListener("document_validation_started", () => setCitizenStep("Comparing with your profile..."))
-    es.addEventListener("document_verification_started", () => setCitizenStep("Comparing with your profile..."))
-    es.addEventListener("document_verification_completed", () => setCitizenStep("Document verification completed."))
-    es.addEventListener("document_verification_failed", () => setCitizenStep("Verification finished with findings."))
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close()
+      eventSourceRef.current = null
+    }
+    const stepLabels = {
+      document_upload_started: "Uploading your document...",
+      document_upload_completed: "Reading your document...",
+      document_processing_started: "Reading your document...",
+      document_classification_started: "Identifying document type...",
+      document_extraction_started: "Checking required information...",
+      document_validation_started: "Comparing with your profile...",
+      document_verification_started: "Comparing with your profile...",
+      document_verification_completed: "Document verification completed.",
+      document_verification_failed: "Verification finished with findings.",
+    }
+    const disconnect = connectScopedSse(`/orchestrate/${encodeURIComponent(activeReqId)}/events`, {
+      onEvent: ({ type, data }) => {
+        const key = type || (data && typeof data === "object" ? data.type : "")
+        if (key && stepLabels[key]) setCitizenStep(stepLabels[key])
+      },
+    })
+    eventSourceRef.current = { close: disconnect }
 
     const formData = new FormData()
     formData.append("document", file)

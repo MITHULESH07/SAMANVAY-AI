@@ -119,11 +119,21 @@ public class ScopedSseService {
             t.setDaemon(true);
             return t;
         });
-        this.workerPool = Executors.newFixedThreadPool(this.workerThreads, r -> {
-            Thread t = new Thread(r, "samanvay-sse-worker");
-            t.setDaemon(true);
-            return t;
-        });
+        // Phase 7.7 (F-76-04): Explicitly bounded ThreadPoolExecutor with ArrayBlockingQueue(maxConnections)
+        // and AbortPolicy (RejectedExecutionException resets inFlight safely on dispatchPollTick).
+        this.workerPool = new ThreadPoolExecutor(
+                this.workerThreads,
+                this.workerThreads,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(this.maxConnections),
+                r -> {
+                    Thread t = new Thread(r, "samanvay-sse-worker");
+                    t.setDaemon(true);
+                    return t;
+                },
+                new ThreadPoolExecutor.AbortPolicy()
+        );
         // Single non-blocking coordinator tick dispatches eligible streams to bounded workerPool
         this.coordinator.scheduleAtFixedRate(this::dispatchPollTick, this.pollIntervalMs, this.pollIntervalMs, TimeUnit.MILLISECONDS);
     }
@@ -192,7 +202,7 @@ public class ScopedSseService {
         return emitter;
     }
 
-    private void dispatchPollTick() {
+    void dispatchPollTick() {
         if (activeSessions.isEmpty()) return;
         for (StreamSession session : activeSessions) {
             if (!session.inFlight().compareAndSet(false, true)) {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useParams, Link } from "react-router-dom"
-import { getEventsUrl } from "../../services/api"
+import { connectScopedSse } from "../../services/sseClient"
 import { getAdminRequest } from "../../services/adminApi"
 import {
   CheckCircle,
@@ -231,9 +231,17 @@ export default function RequestDetail() {
         eventSourceRef.current.close()
       }
 
-      const sseUrl = getEventsUrl(id)
-      const es = new EventSource(sseUrl)
-      eventSourceRef.current = es
+      const disconnect = connectScopedSse(`/orchestrate/${encodeURIComponent(id)}/events`, {
+        onEvent: ({ data }) => {
+          if (data && typeof data === "object") {
+            processEvent(data)
+          }
+        },
+        onError: () => {
+          // SSE error or ended
+        },
+      })
+      eventSourceRef.current = { close: disconnect }
 
       const processEvent = (ev) => {
         setEvents((prev) => [...prev, ev])
@@ -321,53 +329,8 @@ export default function RequestDetail() {
         })
       }
 
-      const eventTypes = [
-        "orchestration_started",
-        "planner_started",
-        "planner_completed",
-        "agent_started",
-        "agent_completed",
-        "agent_failed",
-        "tool_started",
-        "tool_completed",
-        "tool_failed",
-        "connector_started",
-        "connector_completed",
-        "application_created",
-        "document_upload_started",
-        "document_upload_completed",
-        "document_processing_started",
-        "document_processing_completed",
-        "document_classification_started",
-        "document_classification_completed",
-        "document_extraction_started",
-        "document_extraction_completed",
-        "document_validation_started",
-        "document_validation_completed",
-        "document_verification_started",
-        "document_verification_completed",
-        "document_verification_failed",
-        "orchestration_completed",
-        "orchestration_failed",
-      ]
-
-      eventTypes.forEach((evtType) => {
-        es.addEventListener(evtType, (e) => {
-          try {
-            processEvent(JSON.parse(e.data))
-          } catch { /* noop */ }
-        })
-      })
-
-      es.onmessage = (e) => {
-        try {
-          processEvent(JSON.parse(e.data))
-        } catch { /* noop */ }
-      }
-
-      es.onerror = () => {
-        // SSE error or ended
-      }
+      // Legacy eventTypes listener loop replaced by connectScopedSse onEvent above.
+      void processEvent
     }
 
     return () => {

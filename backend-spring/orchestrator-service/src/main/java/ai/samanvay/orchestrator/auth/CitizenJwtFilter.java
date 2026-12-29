@@ -17,11 +17,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.regex.Pattern;
 
 /**
  * Spring Security filter that:
- * 1. Verifies HS256 Bearer JWT (or ?token= ONLY on SSE /api/orchestrate/{id}/events)
+ * 1. Verifies HS256 Bearer JWT (strictly from Authorization header — NO query-param tokens!)
  *    and populates SecurityContextHolder with verified AuthPrincipal & ROLE_* authorities.
  * 2. Protects /internal/** endpoints with constant-time X-Internal-Service-Token verification.
  */
@@ -29,7 +28,6 @@ import java.util.regex.Pattern;
 public class CitizenJwtFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(CitizenJwtFilter.class);
-    private static final Pattern SSE_EVENTS_PATH = Pattern.compile("^/api/orchestrate/[^/]+/events$");
 
     private final CitizenJwtService jwtService;
     private final String internalServiceToken;
@@ -91,17 +89,7 @@ public class CitizenJwtFilter extends OncePerRequestFilter {
     }
 
     public static String extractToken(HttpServletRequest request) {
-        String header = SecurityConstants.extractBearerToken(request.getHeader(SecurityConstants.AUTHORIZATION_HEADER));
-        if (header != null) return header;
-
-        String path = request.getRequestURI();
-        if (SSE_EVENTS_PATH.matcher(path).matches()) {
-            String queryToken = request.getParameter("token");
-            if (queryToken != null && !queryToken.isBlank()) {
-                return queryToken.trim();
-            }
-        }
-        return null;
+        return SecurityConstants.extractBearerToken(request.getHeader(SecurityConstants.AUTHORIZATION_HEADER));
     }
 
     public static AuthPrincipal currentPrincipal() {

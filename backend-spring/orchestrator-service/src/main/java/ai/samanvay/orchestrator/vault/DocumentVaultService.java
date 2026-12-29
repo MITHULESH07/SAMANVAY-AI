@@ -109,16 +109,27 @@ public class DocumentVaultService {
         this.retentionDays = retentionDays;
         this.validator = new FileContentValidator(maxFileSizeBytes, maxPdfPages, maxImageDimension, maxImagePixels);
 
-        if ("S3".equalsIgnoreCase(storageProvider) || "S3_COMPATIBLE".equalsIgnoreCase(storageProvider)) {
-            this.storage = new S3CompatibleDocumentStorageProvider(s3Bucket, s3Region, s3KmsKeyId);
-        } else {
-            this.storage = new LocalPrivateDocumentStorageProvider(Path.of(storageDir));
-        }
-
-        // Production safety guard: refuse to boot with LOCAL_DEV_EICAR under prod/production profile!
+        // Phase 7.7 (F-76-03): Explicitly validate VAULT_STORAGE_PROVIDER — never silently fall back!
+        String normalizedProvider = storageProvider == null ? "" : storageProvider.trim().toUpperCase();
         String[] activeProfiles = env != null ? env.getActiveProfiles() : new String[0];
         boolean isProd = Arrays.stream(activeProfiles)
                 .anyMatch(p -> "prod".equalsIgnoreCase(p) || "production".equalsIgnoreCase(p));
+
+        if ("LOCAL_PRIVATE".equals(normalizedProvider)) {
+            if (isProd) {
+                throw new IllegalStateException(
+                        "SECURITY: LOCAL_PRIVATE document storage is prohibited in production profiles. Configure S3_COMPATIBLE storage.");
+            }
+            this.storage = new LocalPrivateDocumentStorageProvider(Path.of(storageDir));
+        } else if ("S3".equals(normalizedProvider) || "S3_COMPATIBLE".equals(normalizedProvider)) {
+            throw new IllegalStateException(
+                    "VAULT_STORAGE_PROVIDER=" + normalizedProvider + " is not yet wired with an AWS SDK v2 S3Client and production credentials. Refusing to start.");
+        } else {
+            throw new IllegalStateException(
+                    "Unsupported VAULT_STORAGE_PROVIDER '" + storageProvider + "'. Allowed values: LOCAL_PRIVATE (dev/QA only), S3, S3_COMPATIBLE.");
+        }
+
+        // Production safety guard: refuse to boot with LOCAL_DEV_EICAR under prod/production profile!
         if (isProd && "LOCAL_DEV_EICAR".equalsIgnoreCase(scannerMode)) {
             throw new IllegalStateException(
                     "SECURITY: LOCAL_DEV_EICAR scanner mode is prohibited in production profiles. Configure VAULT_SCANNER_MODE=CLAMAV.");

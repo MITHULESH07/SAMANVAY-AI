@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { orchestrate, getEventsUrl, approveApplication, synthesizeSpeech } from "../services/api"
+import { orchestrate, approveApplication, synthesizeSpeech } from "../services/api"
+import { connectScopedSse } from "../services/sseClient"
 import {
   CheckCircle,
   Loader2,
@@ -177,8 +178,14 @@ export default function Workspace() {
         /* ignore */
       }
 
-      const es = new EventSource(getEventsUrl(requestId))
-      eventSourceRef.current = es
+      let disconnectStream = null
+      const closeStream = () => {
+        if (disconnectStream) {
+          disconnectStream()
+          disconnectStream = null
+        }
+      }
+      eventSourceRef.current = { close: closeStream }
 
       const handleEvent = (eventObj) => {
         const { type, agent, result } = eventObj
@@ -240,7 +247,7 @@ export default function Workspace() {
             setData(finalData)
             setLoading(false)
             if (autoSpeakRef.current) speakText(buildSpokenSummary({ finalData, reviewData: rev }))
-            es.close()
+            closeStream()
             return
           }
           setData(finalData)
@@ -257,39 +264,26 @@ export default function Workspace() {
           } catch {
             /* ignore */
           }
-          es.close()
+          closeStream()
         } else if (type === "orchestration_failed") {
           setError(eventObj.error || "Orchestration encountered an error")
           setLoading(false)
-          es.close()
+          closeStream()
         }
       }
 
-      const eventTypes = [
-        "orchestration_started", "planner_started", "planner_completed",
-        "rag_started", "rag_search_started", "rag_search_completed", "rag_completed", "rag_failed",
-        "agent_started", "agent_completed", "agent_failed",
-        "tool_started", "tool_completed", "tool_failed",
-        "connector_started", "connector_completed",
-        "application_created", "application_ready_for_review", "application_approved",
-        "application_submitting", "application_submitted", "application_submission_failed",
-        "orchestration_completed", "orchestration_failed",
-      ]
-
-      eventTypes.forEach((evtType) => {
-        es.addEventListener(evtType, (e) => {
-          try { handleEvent(JSON.parse(e.data)) } catch { /* ignore */ }
-        })
+      // Phase 7.7 (F-76-05): Use authenticated fetch() ReadableStream (Authorization: Bearer header — no URL token!)
+      disconnectStream = connectScopedSse(`/orchestrate/${encodeURIComponent(requestId)}/events`, {
+        onEvent: ({ data }) => {
+          if (data && typeof data === "object") handleEvent(data)
+        },
+        onStatusChange: (status) => {
+          if (status === "disconnected" || status === "revoked") {
+            setError((prev) => prev || "Live execution stream disconnected. Please retry or check your request in My Applications.")
+            setLoading(false)
+          }
+        },
       })
-      es.onmessage = (e) => {
-        try { handleEvent(JSON.parse(e.data)) } catch { /* ignore */ }
-      }
-      es.onerror = () => {
-        if (es.readyState === EventSource.CLOSED) {
-          setError((prev) => prev || "Live execution stream disconnected. Please retry or check your request in My Applications.")
-          setLoading(false)
-        }
-      }
     } catch (e) {
       setError(e.message || "Failed to start orchestration")
       setLoading(false)

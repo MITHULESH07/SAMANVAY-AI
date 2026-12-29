@@ -282,8 +282,13 @@ class AuthAndAuthorizationSecurityTests {
                 "status", "READY_FOR_REVIEW"
         ));
 
-        // Valid SSE query token works on /api/orchestrate/{id}/events
+        // Phase 7.7 (F-76-05): Query-parameter JWT on SSE MUST be rejected
         mockMvc.perform(get("/api/orchestrate/REQ-1/events").param("token", citizenAToken))
+                .andExpect(status().isUnauthorized());
+
+        // Valid Authorization: Bearer JWT on SSE succeeds
+        mockMvc.perform(get("/api/orchestrate/REQ-1/events")
+                        .header("Authorization", "Bearer " + citizenAToken))
                 .andExpect(status().isOk());
 
         // Missing token on SSE rejected
@@ -293,14 +298,6 @@ class AuthAndAuthorizationSecurityTests {
         mockMvc.perform(post("/api/orchestrate/REQ-1/approve")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isForbidden());
-
-        // Valid SSE query token works on /api/orchestrate/{id}/events
-        mockMvc.perform(get("/api/orchestrate/REQ-1/events").param("token", citizenAToken))
-                .andExpect(status().isOk());
-
-        // Missing token on SSE rejected
-        mockMvc.perform(get("/api/orchestrate/REQ-1/events"))
-                .andExpect(status().isUnauthorized());
 
         mockMvc.perform(post("/api/orchestrate/REQ-1/approve")
                         .header("Authorization", "Bearer " + citizenBToken))
