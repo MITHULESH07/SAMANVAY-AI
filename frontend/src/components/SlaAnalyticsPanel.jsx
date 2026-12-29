@@ -96,6 +96,15 @@ export default function SlaAnalyticsPanel() {
         </div>
       )}
 
+      {data?.datasetTruncated && (
+        <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+          <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+          <span>
+            <strong>Partial analytics:</strong> processed {data.processedApplicationCount} of {data.totalMatchingApplicationCount} matching applications. Narrow the date range or service filter for complete SLA statistics.
+          </span>
+        </div>
+      )}
+
       {loading && !data ? (
         <div className="text-xs text-slate-500 py-4">Computing SLA metrics from PostgreSQL...</div>
       ) : data ? (
@@ -211,6 +220,7 @@ export default function SlaAnalyticsPanel() {
                       <th className="text-left px-3 py-2">Stage</th>
                       <th className="text-right px-2 py-2">Entered</th>
                       <th className="text-right px-2 py-2">Not Entered</th>
+                      <th className="text-right px-2 py-2">Missing Data</th>
                       <th className="text-right px-2 py-2">Within</th>
                       <th className="text-right px-2 py-2">At Risk</th>
                       <th className="text-right px-2 py-2">Overdue</th>
@@ -223,6 +233,7 @@ export default function SlaAnalyticsPanel() {
                         <td className="px-3 py-2 font-semibold dark:text-white">{s.stage}</td>
                         <td className="px-2 py-2 text-right">{s.enteredCount}</td>
                         <td className="px-2 py-2 text-right text-slate-400">{s.notEnteredCount}</td>
+                        <td className="px-2 py-2 text-right text-amber-600 dark:text-amber-400">{s.missingTimestampCount || 0}</td>
                         <td className="px-2 py-2 text-right text-emerald-600 dark:text-emerald-400">{s.withinSlaCount}</td>
                         <td className="px-2 py-2 text-right text-amber-600 dark:text-amber-400">{s.atRiskCount}</td>
                         <td className="px-2 py-2 text-right text-rose-600 dark:text-rose-400">{s.overdueCount}</td>

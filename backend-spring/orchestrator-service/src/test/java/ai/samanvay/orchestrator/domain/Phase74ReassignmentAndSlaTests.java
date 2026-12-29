@@ -227,6 +227,26 @@ class Phase74ReassignmentAndSlaTests {
     }
 
     @Test
+    void testMissingHistoryNeverProducesWithinSla() {
+        SlaAnalyticsService engine = new SlaAnalyticsService(null, new ObjectMapper(), Clock.fixed(T0.plus(Duration.ofHours(20)), ZoneOffset.UTC));
+        SlaPolicyDto subPolicy = new SlaPolicyDto("P-SUB", "AADHAAR", "SUBMITTED", 24, 80, true, true, "SYSTEM", T0.toString());
+        SlaPolicyDto uvPolicy = new SlaPolicyDto("P-UV", "AADHAAR", "UNDER_VERIFICATION", 48, 80, true, true, "SYSTEM", T0.toString());
+
+        // 1. Application in UNDER_VERIFICATION with submittedAt set, but ZERO history rows!
+        // Must NEVER return 0.0 / WITHIN_SLA for SUBMITTED or UNDER_VERIFICATION!
+        var inconsistent = new ApplicationSnapshot("A8", "REF-8", "AADHAAR", "UNDER_VERIFICATION", "OPR-1", "Op", T0, null, List.of());
+        assertNull(engine.calculateStageHoursOrNull(inconsistent, "SUBMITTED", T0.plus(Duration.ofHours(20))));
+        assertNull(engine.calculateStageHoursOrNull(inconsistent, "UNDER_VERIFICATION", T0.plus(Duration.ofHours(20))));
+        assertEquals("MISSING_TIMESTAMP", engine.evaluateApplication(inconsistent, subPolicy, T0.plus(Duration.ofHours(20))).slaState());
+        assertEquals("MISSING_TIMESTAMP", engine.evaluateApplication(inconsistent, uvPolicy, T0.plus(Duration.ofHours(20))).slaState());
+
+        // 2. Application still in SUBMITTED with submittedAt set (no history row yet) -> valid fallback elapsed time (20h)
+        var stillSubmitted = new ApplicationSnapshot("A9", "REF-9", "AADHAAR", "SUBMITTED", null, null, T0, null, List.of());
+        assertEquals(20.0, engine.calculateStageHoursOrNull(stillSubmitted, "SUBMITTED", T0.plus(Duration.ofHours(20))));
+        assertEquals("AT_RISK", engine.evaluateApplication(stillSubmitted, subPolicy, T0.plus(Duration.ofHours(20))).slaState());
+    }
+
+    @Test
     void testStageSpecificRepeatedTransitionsAndInactivePolicy() {
         SlaAnalyticsService engine = new SlaAnalyticsService(null, new ObjectMapper(), Clock.fixed(T0.plus(Duration.ofHours(60)), ZoneOffset.UTC));
 

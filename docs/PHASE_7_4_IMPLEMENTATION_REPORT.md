@@ -76,7 +76,12 @@ Phase 7.4 extends the existing architecture without duplicating authorization or
 2. **Operator Workload Sorting Fix:** Fixed the double-`.reversed()` comparator bug in `SlaAnalyticsService.sortOperatorWorkload()` to sort deterministically by `overdue DESC → active DESC → operatorName ASC → operatorId ASC`.
 3. **Bounded Retrieval:** Added `LIMIT 10000` cap to `loadApplicationSnapshots()` alongside chunked `ANY(?)` history lookup (500 IDs/chunk).
 
-## 7. Exact Test & Build Results
+## 7. Reliability Pass — Missing History & Truncation Semantics (Post-`1b9821c`)
+
+1. **Missing Status-History Fix:** Added `calculateStageHoursOrNull()` returning `null` when no authoritative history event exists for a stage (falling back to `submittedAt` ONLY while the application is still in `SUBMITTED`). `evaluateApplication()` now returns **`MISSING_TIMESTAMP`** (never `0.0` / `WITHIN_SLA`) and `StageSlaBreakdownDto` exposes `missingTimestampCount`.
+2. **Transparent 10,000-Application Limit:** `loadApplicationSnapshots()` executes an exact SQL `SELECT COUNT(*)` with identical filters plus deterministic `ORDER BY a.created_at DESC, a.id DESC LIMIT 10000`. `SlaAnalyticsResponse` exposes `datasetTruncated`, `processedApplicationCount`, and `totalMatchingApplicationCount`. `SlaAnalyticsPanel.jsx` renders an amber partial-analytics warning banner when truncated and a `Missing Data` column in **Stage-Wise SLA Breakdown**.
+
+## 8. Exact Test & Build Results
 
 ### PostgreSQL Integration & Unit Tests (`REQUIRE_POSTGRES_IT=true` on `127.0.0.1:5439/samanvay_qa`)
 | Suite | Tests | Failures | Errors | Skipped |
@@ -85,13 +90,13 @@ Phase 7.4 extends the existing architecture without duplicating authorization or
 | `Phase71NotificationsPostgresIntegrationTests` | 3 | 0 | 0 | 0 |
 | `Phase72DocumentVaultPostgresIntegrationTests` | 9 | 0 | 0 | 0 |
 | `Phase73WorkflowBridgePostgresIntegrationTests` | 4 | 0 | 0 | 0 |
-| `Phase74ReassignmentAndSlaTests` | 5 | 0 | 0 | 0 |
-| **Total** | **31** | **0** | **0** | **0** |
+| `Phase74ReassignmentAndSlaTests` | 6 | 0 | 0 | 0 |
+| **Total** | **32** | **0** | **0** | **0** |
 
-**Result:** `BUILD SUCCESS` (`01:54 min`, `EXIT 0`).
+**Result:** `BUILD SUCCESS` (`53.749 s`, `EXIT 0`).
 
 ### Frontend Production Build
-- `npm run build` (`vite build`): **EXIT 0** (`1,929` modules, `7.48s`).
+- `npm run build` (`vite build`): **EXIT 0** (`1,929` modules, `2.42s`).
 
 ---
 

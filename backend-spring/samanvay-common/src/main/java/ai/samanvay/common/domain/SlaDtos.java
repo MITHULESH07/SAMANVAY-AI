@@ -66,6 +66,7 @@ public final class SlaDtos {
             String stage,
             long enteredCount,
             long notEnteredCount,
+            long missingTimestampCount,
             long inactivePolicyCount,
             long withinSlaCount,
             long atRiskCount,
@@ -117,6 +118,9 @@ public final class SlaDtos {
             int size,
             long totalAtRisk,
             long totalOverdue,
+            boolean datasetTruncated,
+            long processedApplicationCount,
+            long totalMatchingApplicationCount,
             String computedAt
     ) {}
 }

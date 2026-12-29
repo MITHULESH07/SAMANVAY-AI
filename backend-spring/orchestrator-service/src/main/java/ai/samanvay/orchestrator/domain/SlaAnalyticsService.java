@@ -88,17 +88,22 @@ public class SlaAnalyticsService {
     /**
      * Computes exact cumulative hours spent in a specific lifecycle stage from authoritative
      * status history transitions. Naturally supports repeated transitions and multiple pauses.
-     * Returns 0.0 when no history entry matches the requested stage.
+     *
+     * Returns {@code null} when no authoritative history event exists for the stage (never
+     * returning a fabricated 0.0 that could falsely classify an application as WITHIN_SLA).
+     * For SUBMITTED only, falls back to app.submittedAt ONLY while the application is still
+     * in SUBMITTED status and no history row was recorded yet.
      */
-    public double calculateStageHours(ApplicationSnapshot app, String targetStage, Instant now) {
+    public Double calculateStageHoursOrNull(ApplicationSnapshot app, String targetStage, Instant now) {
         List<HistoryPoint> sorted = new ArrayList<>(app.history());
         sorted.sort(Comparator.comparing(HistoryPoint::changedAt));
-        if (sorted.isEmpty()) return 0.0;
 
+        boolean foundStageEvent = false;
         double totalHours = 0.0;
         Instant stageStart = null;
         for (HistoryPoint hp : sorted) {
             if (targetStage.equalsIgnoreCase(hp.newStatus())) {
+                foundStageEvent = true;
                 if (stageStart == null) {
                     stageStart = hp.changedAt();
                 }
@@ -112,12 +117,28 @@ public class SlaAnalyticsService {
         if (stageStart != null && now.isAfter(stageStart)) {
             totalHours += hoursBetween(stageStart, now);
         }
+        if (!foundStageEvent) {
+            if ("SUBMITTED".equalsIgnoreCase(targetStage)
+                    && "SUBMITTED".equalsIgnoreCase(app.status())
+                    && app.submittedAt() != null
+                    && !now.isBefore(app.submittedAt())) {
+                return round2(hoursBetween(app.submittedAt(), now));
+            }
+            return null;
+        }
         return round2(Math.max(0.0, totalHours));
+    }
+
+    /** Backwards-compatible helper returning 0.0 if unavailable (prefer {@link #calculateStageHoursOrNull}). */
+    public double calculateStageHours(ApplicationSnapshot app, String targetStage, Instant now) {
+        Double v = calculateStageHoursOrNull(app, targetStage, now);
+        return v != null ? v : 0.0;
     }
 
     /**
      * Evaluates an application against a configured policy for a specific stage or PLATFORM_TOTAL.
      * Respects active/inactive policy flag (inactive policy returns POLICY_INACTIVE).
+     * Never classifies missing lifecycle timestamps as WITHIN_SLA.
      */
     public EvaluatedSla evaluateApplication(ApplicationSnapshot app, SlaPolicyDto policy, Instant now) {
         if (policy == null || !policy.active()) {
@@ -128,7 +149,10 @@ public class SlaAnalyticsService {
             return new EvaluatedSla("EXCLUDED_DRAFT", 0.0, 0.0, policy.targetHours(), null, null, null, null);
         }
         if (!"PLATFORM_TOTAL".equalsIgnoreCase(policy.stage())) {
-            double stageHours = calculateStageHours(app, policy.stage(), now);
+            Double stageHours = calculateStageHoursOrNull(app, policy.stage(), now);
+            if (stageHours == null) {
+                return new EvaluatedSla("MISSING_TIMESTAMP", 0.0, 0.0, policy.targetHours(), null, null, null, null);
+            }
             double warningAt = policy.targetHours() * (policy.warningThresholdPct() / 100.0);
             String state = stageHours > policy.targetHours() ? "OVERDUE"
                     : (stageHours >= warningAt ? "AT_RISK" : "WITHIN_SLA");
@@ -459,7 +483,7 @@ public class SlaAnalyticsService {
         List<String> trackedStages = List.of("SUBMITTED", "UNDER_VERIFICATION", "ADDITIONAL_INFO_REQUIRED");
         Map<String, long[]> stageAgg = new LinkedHashMap<>();
         for (String stg : trackedStages) {
-            stageAgg.put(stg, new long[6]); // entered, notEntered, inactivePolicy, within, atRisk, overdue
+            stageAgg.put(stg, new long[7]); // entered, notEntered, missingTs, inactivePolicy, within, atRisk, overdue
         }
 
         String svcFilter = (serviceCode != null && !serviceCode.isBlank()) ? serviceCode.trim().toUpperCase() : null;
@@ -477,9 +501,13 @@ public class SlaAnalyticsService {
             }
         }
 
-        List<ApplicationSnapshot> apps = loadApplicationSnapshots(svcFilter, fromInstant, toInstant);
+        SnapshotPage pageResult = loadApplicationSnapshots(svcFilter, fromInstant, toInstant, MAX_ANALYTICS_SCAN);
+        List<ApplicationSnapshot> apps = pageResult.snapshots();
+        long processedCount = apps.size();
+        long totalMatchingCount = pageResult.totalMatchingCount();
+        boolean datasetTruncated = totalMatchingCount > processedCount;
 
-        long totalApps = apps.size();
+        long totalApps = totalMatchingCount;
         long excludedDraft = 0, withinSla = 0, atRisk = 0, overdue = 0, compWithin = 0, compOverdue = 0;
         List<Double> firstActionList = new ArrayList<>();
         List<Double> verifyList = new ArrayList<>();
@@ -535,14 +563,15 @@ public class SlaAnalyticsService {
                     sta[0]++; // enteredCount
                     SlaPolicyDto sp = stagePolicies.get(app.serviceCode() + ":" + stg);
                     if (sp == null || !sp.active()) {
-                        sta[2]++; // inactivePolicyCount
+                        sta[3]++; // inactivePolicyCount
                         continue;
                     }
                     EvaluatedSla stageEv = evaluateApplication(app, sp, now);
                     switch (stageEv.slaState()) {
-                        case "WITHIN_SLA" -> sta[3]++;
-                        case "AT_RISK" -> sta[4]++;
-                        case "OVERDUE" -> sta[5]++;
+                        case "MISSING_TIMESTAMP" -> sta[2]++;
+                        case "WITHIN_SLA" -> sta[4]++;
+                        case "AT_RISK" -> sta[5]++;
+                        case "OVERDUE" -> sta[6]++;
                         default -> {}
                     }
                 }
@@ -574,7 +603,7 @@ public class SlaAnalyticsService {
         List<StageSlaBreakdownDto> stageBreakdowns = new ArrayList<>();
         for (var e : stageAgg.entrySet()) {
             long[] a = e.getValue();
-            stageBreakdowns.add(new StageSlaBreakdownDto(e.getKey(), a[0], a[1], a[2], a[3], a[4], a[5]));
+            stageBreakdowns.add(new StageSlaBreakdownDto(e.getKey(), a[0], a[1], a[2], a[3], a[4], a[5], a[6]));
         }
 
         List<OperatorWorkloadDto> workloads = new ArrayList<>();
@@ -587,9 +616,13 @@ public class SlaAnalyticsService {
         atRiskItems.sort(Comparator.comparingDouble(SlaApplicationItemDto::effectiveElapsedHours).reversed());
         overdueItems.sort(Comparator.comparingDouble(SlaApplicationItemDto::effectiveElapsedHours).reversed());
 
+        String notice = datasetTruncated
+                ? "PARTIAL ANALYTICS: Processed " + processedCount + " of " + totalMatchingCount + " matching applications (cap=" + MAX_ANALYTICS_SCAN + "). Narrow the date range or service filter for complete counts. DRAFT applications are excluded."
+                : "SAMANVAY internal operational SLA targets (not official government processing timelines). DRAFT applications are excluded from SLA countdowns.";
+
         return new SlaAnalyticsResponse(
                 true,
-                "SAMANVAY internal operational SLA targets (not official government processing timelines). DRAFT applications are excluded from SLA countdowns.",
+                notice,
                 totalApps, excludedDraft, withinSla, atRisk, overdue, compWithin, compOverdue, completedPct,
                 avg(firstActionList), avg(verifyList), avg(totalProcList),
                 breakdowns, stageBreakdowns, workloads,
@@ -597,6 +630,7 @@ public class SlaAnalyticsService {
                 paginate(overdueItems, safePage, safeSize),
                 safePage, safeSize,
                 atRiskItems.size(), overdueItems.size(),
+                datasetTruncated, processedCount, totalMatchingCount,
                 now.toString()
         );
     }
@@ -621,35 +655,51 @@ public class SlaAnalyticsService {
         return false;
     }
 
-    private List<ApplicationSnapshot> loadApplicationSnapshots(String svcFilter, Instant fromInstant, Instant toInstant) {
-        StringBuilder sql = new StringBuilder("""
+    static final int MAX_ANALYTICS_SCAN = 10_000;
+
+    private record SnapshotPage(List<ApplicationSnapshot> snapshots, long totalMatchingCount) {}
+
+    private SnapshotPage loadApplicationSnapshots(String svcFilter, Instant fromInstant, Instant toInstant, int maxScan) {
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> params = new ArrayList<>();
+        if (svcFilter != null) {
+            where.append(" AND a.service_code = ?");
+            params.add(svcFilter);
+        }
+        if (fromInstant != null) {
+            where.append(" AND a.created_at >= ?");
+            params.add(Timestamp.from(fromInstant));
+        }
+        if (toInstant != null) {
+            where.append(" AND a.created_at <= ?");
+            params.add(Timestamp.from(toInstant));
+        }
+
+        String countSql = "SELECT COUNT(*) FROM application_records a" + where;
+        String sql = """
             SELECT a.id, a.application_reference, a.service_code, a.application_status,
                    a.assigned_operator_id, u.name AS operator_name,
                    a.submitted_at, a.decision_at
             FROM application_records a
             LEFT JOIN user_accounts u ON u.citizen_id = a.assigned_operator_id
-            WHERE 1=1
-            """);
-        List<Object> params = new ArrayList<>();
-        if (svcFilter != null) {
-            sql.append(" AND a.service_code = ?");
-            params.add(svcFilter);
-        }
-        if (fromInstant != null) {
-            sql.append(" AND a.created_at >= ?");
-            params.add(Timestamp.from(fromInstant));
-        }
-        if (toInstant != null) {
-            sql.append(" AND a.created_at <= ?");
-            params.add(Timestamp.from(toInstant));
-        }
-        sql.append(" ORDER BY a.created_at DESC LIMIT 10000");
+            """ + where + " ORDER BY a.created_at DESC, a.id DESC LIMIT " + Math.max(1, maxScan);
 
         try (Connection conn = db.openConnection()) {
+            long totalMatching = 0;
+            try (PreparedStatement cps = conn.prepareStatement(countSql)) {
+                for (int i = 0; i < params.size(); i++) cps.setObject(i + 1, params.get(i));
+                try (ResultSet crs = cps.executeQuery()) {
+                    if (crs.next()) totalMatching = crs.getLong(1);
+                }
+            }
+            if (totalMatching == 0) {
+                return new SnapshotPage(List.of(), 0L);
+            }
+
             // 1. Filter applications FIRST (never scans full history table!)
             List<Object[]> rawApps = new ArrayList<>();
             List<String> appIds = new ArrayList<>();
-            try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 for (int i = 0; i < params.size(); i++) ps.setObject(i + 1, params.get(i));
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
@@ -669,7 +719,7 @@ public class SlaAnalyticsService {
             }
 
             if (appIds.isEmpty()) {
-                return List.of();
+                return new SnapshotPage(List.of(), totalMatching);
             }
 
             // 2. Fetch history strictly for matched applications in bounded chunks of 500 (zero N+1, zero full scan!)
@@ -708,7 +758,7 @@ public class SlaAnalyticsService {
                         (String) r[4], (String) r[5], (Instant) r[6], (Instant) r[7],
                         historyByApp.getOrDefault(id, List.of())));
             }
-            return out;
+            return new SnapshotPage(out, totalMatching);
         } catch (SQLException e) {
             throw new IllegalStateException("Failed to compute SLA analytics", e);
         }
