@@ -62,9 +62,8 @@ public class DocumentVaultController {
         if (!p.roles().contains("CITIZEN")) {
             return error(HttpStatus.FORBIDDEN, "FORBIDDEN", "Citizen role required to upload application documents.");
         }
-        try {
-            byte[] bytes = file.getBytes();
-            var doc = vault.uploadDocument(applicationId, p, requirementCode, documentType, file.getOriginalFilename(), bytes);
+        try (var is = file.getInputStream()) {
+            var doc = vault.uploadDocumentStream(applicationId, p, requirementCode, file.getOriginalFilename(), is);
             return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("success", true, "document", doc));
         } catch (IOException e) {
             return error(HttpStatus.BAD_REQUEST, "INVALID_INPUT", "Unable to read uploaded file.");
@@ -94,8 +93,8 @@ public class DocumentVaultController {
         if (!p.roles().contains("CITIZEN")) {
             return error(HttpStatus.FORBIDDEN, "FORBIDDEN", "Citizen role required to replace documents.");
         }
-        try {
-            var doc = vault.replaceDocument(documentId, applicationId, p, file.getOriginalFilename(), file.getBytes());
+        try (var is = file.getInputStream()) {
+            var doc = vault.replaceDocumentStream(documentId, applicationId, p, file.getOriginalFilename(), is);
             return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("success", true, "document", doc));
         } catch (IOException e) {
             return error(HttpStatus.BAD_REQUEST, "INVALID_INPUT", "Unable to read replacement file.");

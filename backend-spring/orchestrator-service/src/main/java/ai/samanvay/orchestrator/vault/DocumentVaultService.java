@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
@@ -84,6 +85,7 @@ public class DocumentVaultService {
             SamanvayDatabaseService db,
             TrustedServiceCatalog catalog,
             ObjectMapper mapper,
+            Environment env,
             @Value("${samanvay.vault.storage-provider:LOCAL_PRIVATE}") String storageProvider,
             @Value("${samanvay.vault.storage-dir:${user.home}/.samanvay/vault-storage}") String storageDir,
             @Value("${samanvay.vault.s3.bucket:}") String s3Bucket,
@@ -93,8 +95,9 @@ public class DocumentVaultService {
             @Value("${samanvay.vault.max-documents-per-application:12}") int maxDocsPerApplication,
             @Value("${samanvay.vault.max-pdf-pages:50}") int maxPdfPages,
             @Value("${samanvay.vault.max-image-dimension:8192}") int maxImageDimension,
+            @Value("${samanvay.vault.max-image-pixels:16000000}") long maxImagePixels,
             @Value("${samanvay.vault.retention-days:365}") int retentionDays,
-            @Value("${samanvay.vault.scanner-mode:LOCAL_DEV_EICAR}") String scannerMode,
+            @Value("${samanvay.vault.scanner-mode:FAIL_CLOSED}") String scannerMode,
             @Value("${samanvay.vault.clamav-host:127.0.0.1}") String clamavHost,
             @Value("${samanvay.vault.clamav-port:3310}") int clamavPort,
             @Value("${samanvay.vault.clamav-timeout-ms:5000}") int clamavTimeoutMs) {
@@ -104,7 +107,7 @@ public class DocumentVaultService {
         this.maxFileSizeBytes = maxFileSizeBytes;
         this.maxDocsPerApplication = maxDocsPerApplication;
         this.retentionDays = retentionDays;
-        this.validator = new FileContentValidator(maxFileSizeBytes, maxPdfPages, maxImageDimension);
+        this.validator = new FileContentValidator(maxFileSizeBytes, maxPdfPages, maxImageDimension, maxImagePixels);
 
         if ("S3".equalsIgnoreCase(storageProvider) || "S3_COMPATIBLE".equalsIgnoreCase(storageProvider)) {
             this.storage = new S3CompatibleDocumentStorageProvider(s3Bucket, s3Region, s3KmsKeyId);
@@ -112,12 +115,22 @@ public class DocumentVaultService {
             this.storage = new LocalPrivateDocumentStorageProvider(Path.of(storageDir));
         }
 
+        // Production safety guard: refuse to boot with LOCAL_DEV_EICAR under prod/production profile!
+        String[] activeProfiles = env != null ? env.getActiveProfiles() : new String[0];
+        boolean isProd = Arrays.stream(activeProfiles)
+                .anyMatch(p -> "prod".equalsIgnoreCase(p) || "production".equalsIgnoreCase(p));
+        if (isProd && "LOCAL_DEV_EICAR".equalsIgnoreCase(scannerMode)) {
+            throw new IllegalStateException(
+                    "SECURITY: LOCAL_DEV_EICAR scanner mode is prohibited in production profiles. Configure VAULT_SCANNER_MODE=CLAMAV.");
+        }
+
         if ("CLAMAV".equalsIgnoreCase(scannerMode)) {
             this.scanner = new MalwareScannerProvider.ClamAvScanner(clamavHost, clamavPort, clamavTimeoutMs);
         } else if ("LOCAL_DEV_EICAR".equalsIgnoreCase(scannerMode)) {
+            log.warn("SECURITY: Document Vault using LOCAL_DEV_EICAR scanner (local dev/QA only — NOT production AV).");
             this.scanner = new MalwareScannerProvider.LocalDevEicarScanner();
         } else {
-            this.scanner = new MalwareScannerProvider.FailClosedScanner("Unknown scanner mode: " + scannerMode);
+            this.scanner = new MalwareScannerProvider.FailClosedScanner("Scanner not configured (mode=" + scannerMode + ").");
         }
     }
 
@@ -207,7 +220,15 @@ public class DocumentVaultService {
                                              String documentType,
                                              String originalFilename,
                                              byte[] content) {
-        return doUpload(applicationId, principal, requirementCode, documentType, originalFilename, content, null);
+        return doUpload(applicationId, principal, requirementCode, originalFilename, content, null, null);
+    }
+
+    public CitizenDocumentDto uploadDocumentStream(String applicationId,
+                                                   AuthPrincipal principal,
+                                                   String requirementCode,
+                                                   String originalFilename,
+                                                   InputStream stream) {
+        return doUpload(applicationId, principal, requirementCode, originalFilename, null, stream, null);
     }
 
     public CitizenDocumentDto replaceDocument(String oldDocumentId,
@@ -215,10 +236,26 @@ public class DocumentVaultService {
                                               AuthPrincipal principal,
                                               String originalFilename,
                                               byte[] content) {
+        return doReplace(oldDocumentId, applicationId, principal, originalFilename, content, null);
+    }
+
+    public CitizenDocumentDto replaceDocumentStream(String oldDocumentId,
+                                                    String applicationId,
+                                                    AuthPrincipal principal,
+                                                    String originalFilename,
+                                                    InputStream stream) {
+        return doReplace(oldDocumentId, applicationId, principal, originalFilename, null, stream);
+    }
+
+    private CitizenDocumentDto doReplace(String oldDocumentId,
+                                         String applicationId,
+                                         AuthPrincipal principal,
+                                         String originalFilename,
+                                         byte[] content,
+                                         InputStream stream) {
         try (Connection conn = db.openConnection()) {
-            // Resolve old association owned by citizen
             String sql = """
-                SELECT ad.application_id, ad.requirement_code, d.document_type, d.citizen_id, d.verification_status, ad.association_status
+                SELECT ad.application_id, ad.requirement_code, d.citizen_id, ad.association_status
                 FROM application_documents ad
                 JOIN document_metadata d ON d.id = ad.document_id
                 WHERE d.id = ? AND (? IS NULL OR ? = '' OR ad.application_id = ?)
@@ -227,7 +264,6 @@ public class DocumentVaultService {
                 """;
             String resolvedAppId;
             String reqCode;
-            String docType;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setString(1, oldDocumentId);
                 ps.setString(2, applicationId);
@@ -238,12 +274,15 @@ public class DocumentVaultService {
                     if (!principal.isOwner(rs.getString("citizen_id"))) {
                         throw new ForbiddenException("Not authorized to replace another citizen's document.");
                     }
+                    if (!"ACTIVE".equals(rs.getString("association_status"))) {
+                        throw new ConflictException("REPLACEMENT_CONFLICT",
+                                "This document association is no longer ACTIVE and cannot be replaced.");
+                    }
                     resolvedAppId = rs.getString("application_id");
                     reqCode = rs.getString("requirement_code");
-                    docType = rs.getString("document_type");
                 }
             }
-            return doUpload(resolvedAppId, principal, reqCode, docType, originalFilename, content, oldDocumentId);
+            return doUpload(resolvedAppId, principal, reqCode, originalFilename, content, stream, oldDocumentId);
         } catch (SQLException e) {
             throw new IllegalStateException("Failed to prepare document replacement", e);
         }
@@ -252,25 +291,40 @@ public class DocumentVaultService {
     private CitizenDocumentDto doUpload(String applicationId,
                                         AuthPrincipal principal,
                                         String requirementCode,
-                                        String documentType,
                                         String originalFilename,
                                         byte[] rawContent,
+                                        InputStream rawStream,
                                         String replacingDocumentId) {
-        // 1. Validate inputs and ownership before storing any bytes
-        String reqCode = (requirementCode == null || requirementCode.isBlank())
-                ? "SUPPORTING_DOCUMENT" : requirementCode.trim().toUpperCase();
-        String docType = (documentType == null || documentType.isBlank()) ? reqCode : documentType.trim().toUpperCase();
+        // 1. Pre-check ownership, application state, and TRUSTED requirement catalog!
+        String reqCode = requirementCode == null ? "" : requirementCode.trim().toUpperCase();
+        String trustedDocType;
+        try (Connection conn = db.openConnection()) {
+            ApplicationContext preCtx = loadApplicationContext(conn, applicationId, false);
+            if (preCtx == null) throw new NotFoundException("Application not found.");
+            if (!principal.isOwner(preCtx.citizenId)) {
+                throw new ForbiddenException("Only the owning citizen may upload documents to this application.");
+            }
+            if (Set.of("APPROVED", "REJECTED", "CANCELLED", "FAILED").contains(preCtx.applicationStatus)) {
+                throw new ConflictException("APPLICATION_CLOSED", "Cannot upload documents to a closed application.");
+            }
+            trustedDocType = validateRequirementCode(preCtx.serviceCode, preCtx.operationType, reqCode);
+        } catch (SQLException e) {
+            throw new IllegalStateException("Database error checking application", e);
+        }
 
+        // 2. Bounded validation (never trusts client MIME, extension, or documentType!)
         FileContentValidator.ValidatedFile validated;
         try {
-            validated = validator.validate(rawContent, originalFilename);
+            validated = rawStream != null
+                    ? validator.validateStream(rawStream, originalFilename)
+                    : validator.validate(rawContent, originalFilename);
         } catch (FileContentValidator.InvalidFileException e) {
             db.writeAuditLog(principal.userId(), "DOCUMENT_UPLOAD_REJECTED", "DOCUMENT", applicationId, "INVALID_FILE",
                     Map.of("reason", e.getMessage()));
             throw new BadRequestException(e.getMessage());
         }
 
-        // 2. Malware scan (fail closed!)
+        // 3. Malware scan (fail closed!)
         MalwareScannerProvider.ScanResult scan = scanner.scan(validated.bytes());
         if (scan.status() == MalwareScannerProvider.ScanStatus.INFECTED) {
             db.writeAuditLog(principal.userId(), "DOCUMENT_MALWARE_DETECTED", "DOCUMENT", applicationId, "INFECTED",
@@ -283,26 +337,11 @@ public class DocumentVaultService {
             throw new UnprocessableException("SCAN_FAILED", "Security scanning is currently unavailable; file could not be accepted.");
         }
 
-        // 3. Pre-verify ownership & limits before physical write
+        // 4. Store bytes privately
         String docId = "DOC-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         String docRef = "DV-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         String storageKey = "vault/" + principal.userId() + "/" + UUID.randomUUID();
         boolean storedOnDisk = false;
-
-        try (Connection conn = db.openConnection()) {
-            ApplicationContext preCtx = loadApplicationContext(conn, applicationId, false);
-            if (preCtx == null) throw new NotFoundException("Application not found.");
-            if (!principal.isOwner(preCtx.citizenId)) {
-                throw new ForbiddenException("Only the owning citizen may upload documents to this application.");
-            }
-            if (Set.of("APPROVED", "REJECTED", "CANCELLED").contains(preCtx.applicationStatus)) {
-                throw new ConflictException("APPLICATION_CLOSED", "Cannot upload documents to a closed application.");
-            }
-        } catch (SQLException e) {
-            throw new IllegalStateException("Database error checking application", e);
-        }
-
-        // 4. Store bytes privately
         try {
             storage.store(storageKey, new ByteArrayInputStream(validated.bytes()), validated.fileSize(), validated.detectedContentType());
             storedOnDisk = true;
@@ -324,12 +363,48 @@ public class DocumentVaultService {
             if (!principal.isOwner(ctx.citizenId)) {
                 throw new ForbiddenException("Only the owning citizen may upload documents to this application.");
             }
+            // Re-check application lifecycle INSIDE the locked transaction (prevents closure race!)
+            if (Set.of("APPROVED", "REJECTED", "CANCELLED", "FAILED").contains(ctx.applicationStatus)) {
+                throw new ConflictException("APPLICATION_CLOSED", "Application transitioned to " + ctx.applicationStatus + " before upload completed.");
+            }
+            // Re-validate requirement inside transaction against locked service/operation
+            String finalDocType = validateRequirementCode(ctx.serviceCode, ctx.operationType, reqCode);
 
             // Enforce per-application document limit
             int activeCount = countActiveAssociations(conn, ctx.applicationId);
             if (replacingDocumentId == null && activeCount >= maxDocsPerApplication) {
                 throw new ConflictException("DOCUMENT_LIMIT_EXCEEDED",
                         "Maximum of " + maxDocsPerApplication + " active documents per application reached.");
+            }
+
+            // Lock & verify old association BEFORE inserting new metadata when replacing (prevents race!)
+            String oldAssociationId = null;
+            if (replacingDocumentId != null) {
+                try (PreparedStatement ps = conn.prepareStatement("""
+                        SELECT ad.id, ad.association_status, d.citizen_id
+                        FROM application_documents ad
+                        JOIN document_metadata d ON d.id = ad.document_id
+                        WHERE ad.application_id = ? AND ad.document_id = ?
+                        ORDER BY CASE WHEN ad.association_status = 'ACTIVE' THEN 0 ELSE 1 END
+                        LIMIT 1
+                        FOR UPDATE OF ad
+                        """)) {
+                    ps.setString(1, ctx.applicationId);
+                    ps.setString(2, replacingDocumentId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) {
+                            throw new NotFoundException("Original document association not found.");
+                        }
+                        if (!principal.isOwner(rs.getString("citizen_id"))) {
+                            throw new ForbiddenException("Not authorized to replace another citizen's document.");
+                        }
+                        if (!"ACTIVE".equals(rs.getString("association_status"))) {
+                            throw new ConflictException("REPLACEMENT_CONFLICT",
+                                    "Original document was already replaced or detached concurrently.");
+                        }
+                        oldAssociationId = rs.getString("id");
+                    }
+                }
             }
 
             // Insert document_metadata (always UNVERIFIED — never auto-verified!)
@@ -346,7 +421,7 @@ public class DocumentVaultService {
                 ps.setString(1, docId);
                 ps.setString(2, docRef);
                 ps.setString(3, principal.userId());
-                ps.setString(4, docType);
+                ps.setString(4, finalDocType);
                 ps.setString(5, validated.sanitizedFilename());
                 ps.setString(6, validated.detectedContentType());
                 ps.setLong(7, validated.fileSize());
@@ -361,16 +436,21 @@ public class DocumentVaultService {
             }
             maybeFail(VaultFailureStage.AFTER_METADATA_INSERT);
 
-            // If replacing an existing document, preserve it and mark its link REPLACED
+            // Atomically mark old association REPLACED and verify affected row count == 1!
             if (replacingDocumentId != null) {
+                int updatedRows;
                 try (PreparedStatement ps = conn.prepareStatement("""
                         UPDATE application_documents
                         SET association_status = 'REPLACED', replaced_at = NOW()
-                        WHERE application_id = ? AND document_id = ? AND association_status = 'ACTIVE'
+                        WHERE id = ? AND application_id = ? AND association_status = 'ACTIVE'
                         """)) {
-                    ps.setString(1, ctx.applicationId);
-                    ps.setString(2, replacingDocumentId);
-                    ps.executeUpdate();
+                    ps.setString(1, oldAssociationId);
+                    ps.setString(2, ctx.applicationId);
+                    updatedRows = ps.executeUpdate();
+                }
+                if (updatedRows != 1) {
+                    throw new ConflictException("REPLACEMENT_CONFLICT",
+                            "Concurrent replacement detected; original document association is no longer ACTIVE.");
                 }
                 try (PreparedStatement ps = conn.prepareStatement("""
                         UPDATE document_metadata SET replaced_by_document_id = ? WHERE id = ? AND citizen_id = ?
@@ -421,7 +501,7 @@ public class DocumentVaultService {
             conn.commit();
 
             return new CitizenDocumentDto(
-                    docId, docRef, ctx.applicationId, reqCode, docType,
+                    docId, docRef, ctx.applicationId, reqCode, finalDocType,
                     validated.sanitizedFilename(), validated.detectedContentType(),
                     validated.fileSize(), validated.checksumSha256(),
                     "UPLOADED", scan.status().name(), "UNVERIFIED", "ACTIVE",
@@ -431,13 +511,12 @@ public class DocumentVaultService {
             if (conn != null) {
                 try { conn.rollback(); } catch (SQLException ignored) {}
             }
-            // Compensating storage cleanup so no orphan files are left behind
             if (storedOnDisk) {
                 try {
                     storage.delete(storageKey);
                     log.info("Compensating cleanup deleted orphan object {}", storageKey);
                 } catch (IOException cleanupErr) {
-                    log.warn("Compensating cleanup failed for {}: {}", storageKey, cleanupErr.getMessage());
+                    log.warn("Compensating cleanup failed for {}; leaving for orphan reconciler: {}", storageKey, cleanupErr.getMessage());
                 }
             }
             if (e instanceof NotFoundException || e instanceof ForbiddenException || e instanceof BadRequestException
@@ -450,6 +529,19 @@ public class DocumentVaultService {
                 try { conn.setAutoCommit(true); conn.close(); } catch (SQLException ignored) {}
             }
         }
+    }
+
+    private String validateRequirementCode(String serviceCode, String operationType, String reqCode) {
+        if (reqCode == null || reqCode.isBlank()) {
+            throw new BadRequestException("requirementCode is required.");
+        }
+        List<DocumentRequirementDto> allowed = catalog.getDocumentRequirements(serviceCode, operationType, maxFileSizeBytes);
+        for (DocumentRequirementDto req : allowed) {
+            if (req.requirementCode().equalsIgnoreCase(reqCode)) {
+                return req.requirementCode();
+            }
+        }
+        throw new BadRequestException("Requirement code '" + reqCode + "' is not valid for " + serviceCode + " " + operationType + ".");
     }
 
     // ==================== STREAM DOWNLOAD / PREVIEW ====================

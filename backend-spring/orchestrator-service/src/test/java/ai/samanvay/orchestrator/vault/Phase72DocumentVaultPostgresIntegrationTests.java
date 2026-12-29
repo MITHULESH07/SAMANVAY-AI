@@ -13,13 +13,22 @@ import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.sql.*;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.mock.env.MockEnvironment;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -293,5 +302,161 @@ class Phase72DocumentVaultPostgresIntegrationTests {
             ps.executeUpdate();
         }
         assertThrows(DocumentVaultService.ConflictException.class, () -> vault.deleteDocument(doc.id(), appId, pA));
+    }
+
+    @Test
+    void testTrustedRequirementEnforcementAndClientDocumentTypeIgnored() throws Exception {
+        AuthPrincipal pA = principal(citA, "CITIZEN");
+
+        // Unknown requirement code rejected
+        assertThrows(DocumentVaultService.BadRequestException.class,
+                () -> vault.uploadDocument(appId, pA, "MADE_UP_REQUIREMENT", "MADE_UP", "doc.pdf", validPdf()));
+
+        // Requirement code from PAN rejected for AADHAAR ADDRESS_UPDATE
+        assertThrows(DocumentVaultService.BadRequestException.class,
+                () -> vault.uploadDocument(appId, pA, "PAN_SUPPORTING_DOCUMENT", "PAN_SUPPORTING_DOCUMENT", "doc.pdf", validPdf()));
+
+        // Client-supplied documentType is ignored; stored documentType matches trusted requirementCode
+        CitizenDocumentDto ok = vault.uploadDocument(appId, pA, "ADDRESS_PROOF", "EVIL_SPOOFED_TYPE", "addr.pdf", validPdf());
+        assertEquals("ADDRESS_PROOF", ok.requirementCode());
+        assertEquals("ADDRESS_PROOF", ok.documentType());
+    }
+
+    @Test
+    void testProdProfileRefusesDevScannerAndClamAvProtocolHandling() throws Exception {
+        MockEnvironment prodEnv = new MockEnvironment().withProperty("dummy", "1");
+        prodEnv.setActiveProfiles("production");
+        assertThrows(IllegalStateException.class, () -> new DocumentVaultService(
+                db, new TrustedServiceCatalog(), new ObjectMapper(), prodEnv,
+                "LOCAL_PRIVATE", tempDir.resolve("p").toString(), "", "", "",
+                5 * 1024 * 1024L, 12, 50, 8192, 16_000_000L, 365,
+                "LOCAL_DEV_EICAR", "127.0.0.1", 3310, 1000));
+
+        // Unavailable port fails closed
+        assertEquals(MalwareScannerProvider.ScanStatus.SCAN_FAILED,
+                new MalwareScannerProvider.ClamAvScanner("127.0.0.1", 1, 500).scan(validPdf()).status());
+
+        // Mock ClamAV replies: OK, FOUND, malformed, timeout
+        assertEquals(MalwareScannerProvider.ScanStatus.CLEAN, runMockClamAv("stream: OK\n", 0).status());
+        assertEquals(MalwareScannerProvider.ScanStatus.INFECTED, runMockClamAv("stream: Eicar-Test-Signature FOUND\n", 0).status());
+        assertEquals(MalwareScannerProvider.ScanStatus.SCAN_FAILED, runMockClamAv("GARBAGE_RESPONSE\n", 0).status());
+        assertEquals(MalwareScannerProvider.ScanStatus.SCAN_FAILED, runMockClamAv("stream: OK\n", 1500).status());
+    }
+
+    private MalwareScannerProvider.ScanResult runMockClamAv(String reply, int delayMs) throws Exception {
+        try (ServerSocket server = new ServerSocket(0)) {
+            int port = server.getLocalPort();
+            ExecutorService ex = Executors.newSingleThreadExecutor();
+            ex.submit(() -> {
+                try (Socket s = server.accept()) {
+                    var in = s.getInputStream();
+                    byte[] drain = new byte[1024];
+                    // drain briefly until zINSTREAM ends or socket closes
+                    in.read(drain);
+                    if (delayMs > 0) Thread.sleep(delayMs);
+                    OutputStream out = s.getOutputStream();
+                    out.write(reply.getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                } catch (Exception ignored) {}
+            });
+            try {
+                return new MalwareScannerProvider.ClamAvScanner("127.0.0.1", port, 600).scan(validPdf());
+            } finally {
+                ex.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    void testStreamSizeLimitAndImagePixelBombProtection() throws Exception {
+        FileContentValidator smallValidator = new FileContentValidator(50L, 50, 8192, 100L);
+        assertThrows(FileContentValidator.InvalidFileException.class,
+                () -> smallValidator.validateStream(new ByteArrayInputStream(validPdf()), "big.pdf"));
+
+        // 16x16 = 256 pixels > maxImagePixels (100) rejected BEFORE decoding!
+        assertThrows(FileContentValidator.InvalidFileException.class,
+                () -> smallValidator.validate(validPng(), "bomb.png"));
+
+        // Valid PNG with normal limit re-encodes cleanly
+        FileContentValidator normal = new FileContentValidator(5 * 1024 * 1024L, 50, 8192, 16_000_000L);
+        FileContentValidator.ValidatedFile img = normal.validateStream(new ByteArrayInputStream(validPng()), "ok.png");
+        assertEquals("image/png", img.detectedContentType());
+        assertTrue(img.fileSize() > 0);
+    }
+
+    @Test
+    void testConcurrentReplacementsAllowExactlyOneActiveReplacement() throws Exception {
+        AuthPrincipal pA = principal(citA, "CITIZEN");
+        CitizenDocumentDto orig = vault.uploadDocument(appId, pA, "ADDRESS_PROOF", "ADDRESS_PROOF", "v1.pdf", validPdf());
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        AtomicInteger successes = new AtomicInteger();
+        AtomicInteger conflicts = new AtomicInteger();
+
+        Callable<Void> task = () -> {
+            ready.countDown();
+            go.await(5, TimeUnit.SECONDS);
+            try {
+                vault.replaceDocument(orig.id(), appId, pA, "v2.pdf", validPdf());
+                successes.incrementAndGet();
+            } catch (DocumentVaultService.ConflictException e) {
+                conflicts.incrementAndGet();
+            }
+            return null;
+        };
+
+        Future<Void> f1 = pool.submit(task);
+        Future<Void> f2 = pool.submit(task);
+        assertTrue(ready.await(5, TimeUnit.SECONDS));
+        go.countDown();
+        f1.get(15, TimeUnit.SECONDS);
+        f2.get(15, TimeUnit.SECONDS);
+        pool.shutdownNow();
+
+        assertEquals(1, successes.get(), "Exactly one concurrent replacement must succeed");
+        assertEquals(1, conflicts.get(), "The losing concurrent replacement must return ConflictException");
+
+        long activeCount = vault.listCitizenDocuments(appId, pA).stream()
+                .filter(d -> "ACTIVE".equals(d.associationStatus())).count();
+        assertEquals(1L, activeCount, "Only one ACTIVE association may exist after concurrent replacements");
+    }
+
+    @Test
+    void testOrphanReconcilerGracePeriodAndMissingMetadataDetection() throws Exception {
+        AuthPrincipal pA = principal(citA, "CITIZEN");
+        VaultOrphanReconciler reconciler = new VaultOrphanReconciler(db, storage);
+
+        // 1. Upload valid doc and delete its physical file -> reported in missingObjectsForMetadata
+        CitizenDocumentDto doc = vault.uploadDocument(appId, pA, "ADDRESS_PROOF", "ADDRESS_PROOF", "real.pdf", validPdf());
+        try (Connection conn = db.openConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT storage_key FROM document_metadata WHERE id = ?")) {
+            ps.setString(1, doc.id());
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                storage.delete(rs.getString(1));
+            }
+        }
+
+        // 2. Create a recent orphan file (within grace period) -> must be skipped
+        String recentKey = "vault/" + citA + "/" + UUID.randomUUID();
+        storage.store(recentKey, new ByteArrayInputStream(validPdf()), validPdf().length, "application/pdf");
+
+        // 3. Create an old orphan file (past grace period) -> must be deleted
+        String oldKey = "vault/" + citA + "/" + UUID.randomUUID();
+        storage.store(oldKey, new ByteArrayInputStream(validPdf()), validPdf().length, "application/pdf");
+        Files.setLastModifiedTime(storage.resolveSafe(oldKey), FileTime.from(Instant.now().minus(Duration.ofHours(3))));
+
+        // 4. Create a non-vault filename -> must never be touched
+        Files.write(storage.getRootDir().resolve("vault").resolve("keep-me.txt"), "safe".getBytes());
+
+        var report = reconciler.reconcile(Duration.ofMinutes(60));
+        assertEquals(1, report.deletedOrphanObjects());
+        assertEquals(1, report.skippedWithinGracePeriod());
+        assertTrue(report.missingObjectsForMetadata().contains(doc.id()));
+        assertFalse(storage.exists(oldKey));
+        assertTrue(storage.exists(recentKey));
+        assertTrue(Files.exists(storage.getRootDir().resolve("vault").resolve("keep-me.txt")));
     }
 }

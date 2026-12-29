@@ -110,12 +110,15 @@ No duplicate document management tables or parallel upload services were created
 
 ---
 
-## 7. Production Deployment Requirements & Remaining Limitations
+## 7. Security Hardening & Production Deployment Requirements
+
+See [PHASE_7_2_HARDENING_REPORT.md](PHASE_7_2_HARDENING_REPORT.md) for the subsequent security hardening pass (trusted catalog requirement enforcement, `FAIL_CLOSED` default scanner + prod profile guard, PDFBox 3.0.4 parser, pre-decode `ImageReader` pixel-bomb guard + safe image re-encoding, bounded streaming temp-file upload, transactional replacement locking, lifecycle re-check, and `VaultOrphanReconciler`). Total local PostgreSQL integration suite is now **26/26 PASS, 0 skipped**.
 
 - **Deployment-Dependent (Not Locally Verified Against Real Infrastructure):**
   - `S3_COMPATIBLE_SSE_KMS` storage provider (requires AWS SDK v2 client + private bucket + SSE-KMS + IAM credentials).
   - Real `CLAMAV` daemon (`VAULT_SCANNER_MODE=CLAMAV`, `VAULT_CLAMAV_HOST`, `VAULT_CLAMAV_PORT`).
-  - Background scheduled job for physical purge of expired soft-deleted objects past `retention_until`.
+  - Scheduled trigger for `VaultOrphanReconciler` and physical purge of expired soft-deleted objects past `retention_until`.
+- **Not Implemented:** Full PDF CDR reconstruction and zero-array end-to-end streaming above the bounded `5 MB` cap.
 - **Remaining Phase 7 Modules:**
   - **7.4** — Admin Reassignment Modal & live SLA Analytics.
   - **7.5** — Scoped Real-Time SSE.

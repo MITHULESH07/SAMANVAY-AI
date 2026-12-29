@@ -17,8 +17,10 @@ samanvay:
     max-documents-per-application: ${VAULT_MAX_DOCS_PER_APP:12}
     max-pdf-pages: ${VAULT_MAX_PDF_PAGES:50}
     max-image-dimension: ${VAULT_MAX_IMAGE_DIMENSION:8192}
+    max-image-pixels: ${VAULT_MAX_IMAGE_PIXELS:16000000}
     retention-days: ${VAULT_RETENTION_DAYS:365}
-    scanner-mode: ${VAULT_SCANNER_MODE:LOCAL_DEV_EICAR}
+    orphan-grace-minutes: ${VAULT_ORPHAN_GRACE_MINUTES:60}
+    scanner-mode: ${VAULT_SCANNER_MODE:FAIL_CLOSED}
     clamav-host: ${VAULT_CLAMAV_HOST:127.0.0.1}
     clamav-port: ${VAULT_CLAMAV_PORT:3310}
     clamav-timeout-ms: ${VAULT_CLAMAV_TIMEOUT_MS:5000}
