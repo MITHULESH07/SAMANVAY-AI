@@ -18,7 +18,7 @@
 1. **Citizen `ADDITIONAL_INFO_REQUIRED` UI & Notification Loop (Implemented & Tested — 7.1):** `V4__notifications.sql`, transactional notification inserts, `GET /api/notifications`, `POST /api/notifications/{id}/read`, `NotificationBell.jsx` (30s polling), and `Applications.jsx` inline response form are *implemented and verified* (see `docs/PHASE_7_1_IMPLEMENTATION_REPORT.md`).
 2. **Secure Document Vault & Application Attachment UI (Implemented & Tested — 7.2):** `V6__secure_document_vault.sql`, `DocumentStorageProvider` (`LOCAL_PRIVATE` tested; `S3_COMPATIBLE_SSE_KMS` contract deployment-dependent), `MalwareScannerProvider` (`LOCAL_DEV_EICAR` tested; `CLAMAV` deployment-dependent), `FileContentValidator`, `DocumentVaultService`, `DocumentVaultController`, `ApplicationDocumentsCard.jsx`, and `OperatorQueue.jsx` manual doc verification are *implemented and verified* (see `docs/PHASE_7_2_IMPLEMENTATION_REPORT.md`).
 3. **AI Workspace → Structured Application Bridge (Implemented & Tested — 7.3):** `V5__workflow_bridge_idempotency.sql`, `TrustedServiceCatalog`, `WorkflowBridgeService`, `WorkflowBridgeController`, `WorkflowConfirmCard.jsx`, and `Phase73WorkflowBridgePostgresIntegrationTests` are *implemented and verified* (see `docs/PHASE_7_3_IMPLEMENTATION_REPORT.md`).
-4. **Admin Reassignment Modal & SLA Analytics (Partially Implemented — 7.4):** Backend `POST /api/admin/applications/{id}/reassign` is *implemented* and audited; the reassignment modal and live SQL-backed SLA analytics are *not yet implemented*.
+4. **Admin Reassignment Modal & SLA Analytics (Implemented & Tested — 7.4):** `V7__sla_policies.sql`, `SlaDtos.java`, `SlaAnalyticsService`, `SlaAndReassignmentController`, `ReassignApplicationModal.jsx`, and `SlaAnalyticsPanel.jsx` are *implemented and verified* (see `docs/PHASE_7_4_IMPLEMENTATION_REPORT.md`).
 5. **Scoped Real-Time SSE for Queues & Applications (Planned — 7.5):** Workspace orchestration SSE exists; scoped application/operator event streams without URL-embedded tokens are *not yet implemented*.
 
 ---
@@ -132,8 +132,8 @@
 
 ---
 
-### 7.4 Admin Reassignment Modal & Operator SLA Analytics
-- **Status:** Partially implemented (backend `POST /api/admin/applications/{id}/reassign` is *implemented*; UI modal & live SLA analytics are *planned*).
+### 7.4 Admin Reassignment Modal & Operator SLA Analytics (**Implemented & Tested**)
+- **Status:** Implemented & locally verified (29/29 combined backend/PostgreSQL test suite + frontend build PASS; browser E2E click-through and CI run pending push). See [PHASE_7_4_IMPLEMENTATION_REPORT.md](PHASE_7_4_IMPLEMENTATION_REPORT.md).
 - **Problem:** Administrators lack a UI modal for explicit claim reassignment, and dashboards lack live turnaround/backlog metrics derived from real PostgreSQL rows.
 - **Roles:** Admin (reassign + platform SLA), Operator (read-only own service stats).
 - **Backend (`orchestrator-service` + `admin-service`):** Read-only `GET /api/admin/analytics/sla` computed directly from `application_records` and `application_status_history` (no hardcoded baselines or fake metrics).

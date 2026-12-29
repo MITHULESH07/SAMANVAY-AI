@@ -96,3 +96,15 @@ All endpoints are strictly `CITIZEN`-only. Citizen identity is derived exclusive
 | `GET` | `/api/operator/documents/{documentId}/content?applicationId=&download=false` | Assigned `OPERATOR` (`VIEW_APPLICATIONS`) / `ADMIN` | Authenticated streaming preview/download strictly scoped to an active association on an assigned service. |
 | `POST` | `/api/operator/documents/{documentId}/verify` | Assigned `OPERATOR` (`VERIFY_DOCUMENTS`) / `ADMIN` | Marks a `CLEAN` document `VERIFIED` (`409 DOCUMENT_QUARANTINED` if not `CLEAN`). Never auto-approves the parent application. |
 | `POST` | `/api/operator/documents/{documentId}/reject` | Assigned `OPERATOR` (`VERIFY_DOCUMENTS`) / `ADMIN` | Marks document `REJECTED` with required citizen-visible `reason` and separate operator-only `internalRemarks`. |
+
+## 9. Admin Reassignment & SLA Analytics (Phase 7.4)
+
+Strictly `ADMIN`-only (JWT-derived identity; zero sensitive citizen identity data exposed).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/admin/applications/{applicationId}/eligible-operators` | `ADMIN` | Lists `ACTIVE` `OPERATOR` accounts with active assignment for the app's service, `VIEW_APPLICATIONS`, and active workload count. |
+| `GET` | `/api/admin/applications/{applicationId}/reassignment-history` | `ADMIN` | Returns `ADMIN_CLAIM_OVERRIDE` entries from `application_status_history`. |
+| `GET` | `/api/admin/analytics/sla?serviceCode=&fromDate=&toDate=&page=0&size=20` | `ADMIN` | Live batched SLA analytics excluding `DRAFT`/`READY_FOR_SUBMISSION` and pausing during `ADDITIONAL_INFO_REQUIRED`. |
+| `GET` | `/api/admin/sla/policies` | `ADMIN` | Lists configured operational SLA policies (not official government timelines). |
+| `PUT` | `/api/admin/sla/policies` | `ADMIN` | Creates/updates an SLA policy (validated & audited in `audit_logs`). |

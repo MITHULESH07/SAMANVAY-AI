@@ -28,6 +28,8 @@ import Badge from "../../components/ui/Badge"
 import Button from "../../components/ui/Button"
 import ErrorBanner from "../../components/ui/ErrorBanner"
 import SectionHeader from "../../components/ui/SectionHeader"
+import ReassignApplicationModal from "../../components/ReassignApplicationModal"
+import { hasRole } from "../../services/api"
 
 function toneOf(status) {
   const s = String(status || "").toUpperCase()
@@ -54,6 +56,8 @@ export default function OperatorQueue() {
   const [docBusyId, setDocBusyId] = useState(null)
   const [docRejectReason, setDocRejectReason] = useState("")
   const [docInternalNote, setDocInternalNote] = useState("")
+  const [reassignOpen, setReassignOpen] = useState(false)
+  const isAdmin = hasRole("ADMIN")
   const [actionText, setActionText] = useState("")
   const [extRef, setExtRef] = useState("")
   const [internalNote, setInternalNote] = useState("")
@@ -260,7 +264,14 @@ export default function OperatorQueue() {
                     {selected.citizenName} ({selected.citizenEmail})
                   </div>
                 </div>
-                <Badge tone={toneOf(selected.applicationStatus)}>{selected.applicationStatus}</Badge>
+                <div className="flex items-center gap-2">
+                  <Badge tone={toneOf(selected.applicationStatus)}>{selected.applicationStatus}</Badge>
+                  {isAdmin && (
+                    <Button size="sm" variant="secondary" onClick={() => setReassignOpen(true)}>
+                      Reassign
+                    </Button>
+                  )}
+                </div>
               </div>
 
               {selected.externalPortalReference && (
@@ -511,6 +522,16 @@ export default function OperatorQueue() {
           )}
         </div>
       </div>
+
+      <ReassignApplicationModal
+        application={selected}
+        open={reassignOpen}
+        onClose={() => setReassignOpen(false)}
+        onReassigned={async () => {
+          if (selected?.id) await openDetail(selected.id)
+          await load()
+        }}
+      />
     </div>
   )
 }

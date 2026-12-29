@@ -18,6 +18,7 @@ import { CardSkeleton, Skeleton } from "../../components/ui/Skeleton"
 import ErrorBanner from "../../components/ui/ErrorBanner"
 import SectionHeader from "../../components/ui/SectionHeader"
 import EmptyState from "../../components/ui/EmptyState"
+import SlaAnalyticsPanel from "../../components/SlaAnalyticsPanel"
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState(null)
@@ -117,6 +118,8 @@ export default function AdminDashboard() {
           ))}
         </div>
       )}
+
+      <SlaAnalyticsPanel />
 
       {/* Telemetry Cards */}
       <div className="grid lg:grid-cols-2 gap-5">

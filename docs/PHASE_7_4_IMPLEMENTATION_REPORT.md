@@ -1,0 +1,87 @@
+# SAMANVAY AI — Phase 7.4 Implementation Report
+
+**Module:** Phase 7.4 — Admin Reassignment & SLA Analytics  
+**Date:** 2026-12-30  
+**Environment:** Isolated local PostgreSQL 18 (`127.0.0.1:5439/samanvay_qa`), `orchestrator-service`, `api-gateway`, React 19 + Vite frontend. Production Supabase and `backend-spring/.env` were untouched.
+
+---
+
+## 1. Architecture Reused
+
+Phase 7.4 extends the existing architecture without duplicating authorization or transaction logic:
+- Reuses **`OperatorTransactionalService.executeAdminReassign()`** for all application claim reassignments (canonical lexicographical `user_accounts` locking, in-transaction `ADMIN` + target `OPERATOR` / `ACTIVE` / assignment / `VIEW_APPLICATIONS` validation, atomic history/event/audit writes).
+- Reuses **`application_records`**, **`application_status_history`**, **`operator_service_assignments`**, and **`audit_logs`**.
+- Reuses Module 1 JWT-derived `AuthPrincipal` (`ADMIN`-only access on all Phase 7.4 endpoints).
+
+---
+
+## 2. Database Migration (`V7__sla_policies.sql`)
+
+- **File:** [V7__sla_policies.sql](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/backend-spring/orchestrator-service/src/main/resources/db/migration/V7__sla_policies.sql) (registered in [SamanvayDatabaseService.java](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/backend-spring/orchestrator-service/src/main/java/ai/samanvay/orchestrator/data/SamanvayDatabaseService.java); `V1`–`V6` untouched).
+- Creates `sla_policies` (`service_code`, `stage`, `target_hours`, `warning_threshold_pct`, `pause_on_additional_info`, `active`, `updated_by`, timestamps, `UNIQUE(service_code, stage)`).
+- Seeds 9 idempotent operational development defaults across `AADHAAR` (24/48/72h), `PAN` (24/72/96h), and `VOTER_ID` (24/72/96h). Explicitly documented as **SAMANVAY internal operational targets**, NOT official government processing timelines.
+- Adds indexes: `idx_sla_policies_active`, `idx_app_records_operator_status`, `idx_app_status_history_status_time`.
+
+---
+
+## 3. Files Added / Modified
+
+### Backend
+- [V7__sla_policies.sql](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/backend-spring/orchestrator-service/src/main/resources/db/migration/V7__sla_policies.sql)
+- [SlaDtos.java](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/backend-spring/samanvay-common/src/main/java/ai/samanvay/common/domain/SlaDtos.java)
+- [SlaAnalyticsService.java](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/backend-spring/orchestrator-service/src/main/java/ai/samanvay/orchestrator/domain/SlaAnalyticsService.java) — injectable `Clock`, batched history loading (zero N+1), `DRAFT` exclusion, `ADDITIONAL_INFO_REQUIRED` pause/resume calculation, policy CRUD, eligible operators, reassignment history.
+- [SlaAndReassignmentController.java](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/backend-spring/orchestrator-service/src/main/java/ai/samanvay/orchestrator/domain/SlaAndReassignmentController.java) — `ADMIN`-only REST APIs.
+- [SamanvayDatabaseService.java](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/backend-spring/orchestrator-service/src/main/java/ai/samanvay/orchestrator/data/SamanvayDatabaseService.java) (registered `V7`).
+- [application.yml](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/backend-spring/api-gateway/src/main/resources/application.yml) (routed `/api/admin/analytics/sla` and `/api/admin/sla/**` to `orchestrator-service`).
+
+### Frontend
+- [adminApi.js](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/frontend/src/services/adminApi.js) — added `getEligibleOperators`, `getReassignmentHistory`, `getAdminSlaAnalytics`, `getAdminSlaPolicies`, `upsertAdminSlaPolicy`.
+- [ReassignApplicationModal.jsx](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/frontend/src/components/ReassignApplicationModal.jsx) — modal showing app ref, service, status, current operator, live eligible operators dropdown, mandatory reason (min 5 chars), duplicate-submit guard, reassignment history.
+- [OperatorQueue.jsx](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/frontend/src/pages/admin/OperatorQueue.jsx) — added `ADMIN`-only **Reassign** button wired to `<ReassignApplicationModal />`.
+- [SlaAnalyticsPanel.jsx](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/frontend/src/components/SlaAnalyticsPanel.jsx) — KPI strip, service/date filters, average durations, service breakdown table, operator workload table, at-risk & overdue lists linking to `/admin/queue`.
+- [Dashboard.jsx](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/frontend/src/pages/admin/Dashboard.jsx) — embedded `<SlaAnalyticsPanel />`.
+
+### Tests & CI
+- [Phase74ReassignmentAndSlaTests.java](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/backend-spring/orchestrator-service/src/test/java/ai/samanvay/orchestrator/domain/Phase74ReassignmentAndSlaTests.java)
+- [postgres-integration-tests.yml](file:///c:/Users/mithu/OneDrive/Documents/Samanvay%20AI/.github/workflows/postgres-integration-tests.yml) (applies `V7`, executes all 5 suites with zero-skipped assertions).
+
+---
+
+## 4. APIs Implemented (Strictly `ADMIN`-Only)
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/admin/applications/{applicationId}/eligible-operators` | Returns `ACTIVE` users with `OPERATOR` role, active assignment for the app's service, `VIEW_APPLICATIONS` permission, and live active workload count. |
+| `GET` | `/api/admin/applications/{applicationId}/reassignment-history` | Returns `ADMIN_CLAIM_OVERRIDE` records (previous/new operator, admin actor, reason, timestamp). |
+| `POST` | `/api/admin/applications/{applicationId}/reassign` | *(Existing Module 3 endpoint reused)* — delegates to `OperatorTransactionalService.executeAdminReassign()`. |
+| `GET` | `/api/admin/analytics/sla?serviceCode=&fromDate=&toDate=&page=0&size=20` | Live batched SQL SLA analytics excluding `DRAFT`/`READY_FOR_SUBMISSION` and pausing on `ADDITIONAL_INFO_REQUIRED`. |
+| `GET` | `/api/admin/sla/policies` | Lists configured operational SLA policies. |
+| `PUT` | `/api/admin/sla/policies` | Upserts an SLA policy (validated & audited in `audit_logs`). |
+
+---
+
+## 5. Exact Test & Build Results
+
+### PostgreSQL Integration & Unit Tests (`REQUIRE_POSTGRES_IT=true` on `127.0.0.1:5439/samanvay_qa`)
+| Suite | Tests | Failures | Errors | Skipped |
+|---|---:|---:|---:|---:|
+| `OperatorCycle5PostgresIntegrationTests` | 10 | 0 | 0 | 0 |
+| `Phase71NotificationsPostgresIntegrationTests` | 3 | 0 | 0 | 0 |
+| `Phase72DocumentVaultPostgresIntegrationTests` | 9 | 0 | 0 | 0 |
+| `Phase73WorkflowBridgePostgresIntegrationTests` | 4 | 0 | 0 | 0 |
+| `Phase74ReassignmentAndSlaTests` | 3 | 0 | 0 | 0 |
+| **Total** | **29** | **0** | **0** | **0** |
+
+**Result:** `BUILD SUCCESS` (`59.498 s`, `EXIT 0`).
+
+### Frontend Production Build
+- `npm run build` (`vite build`): **EXIT 0** (`1,929` modules, `3.18s`).
+
+---
+
+## 6. Known Limitations & Remaining Work
+
+- **Not Run in This Pass:** Live browser E2E click-through against the rebuilt stack was not executed in this turn (all UI components verified via Vite production build; backend verified via real PostgreSQL integration tests).
+- **CI Pending Push:** Remote GitHub Actions (`postgres-integration-tests.yml`) will execute all 5 suites after commit & push.
+- **Scale Optimization Note:** `SlaAnalyticsService.loadApplicationSnapshots()` currently loads matching applications plus a single batched `application_status_history` query (zero N+1); for very large multi-million-row datasets, move aggregation to SQL materialized views/CTEs.
+- **Remaining Phase 7 Module:** **7.5** (Scoped Real-Time SSE).

@@ -244,3 +244,30 @@ export async function fetchOperatorDocumentBlob(documentId, applicationId, downl
   }
   return r.blob();
 }
+
+// ---- Phase 7.4: Admin Reassignment & SLA Analytics ----
+export async function getEligibleOperators(applicationId) {
+  return adminFetch(`/admin/applications/${encodeURIComponent(applicationId)}/eligible-operators`, {}, API_ROOT);
+}
+
+export async function getReassignmentHistory(applicationId) {
+  return adminFetch(`/admin/applications/${encodeURIComponent(applicationId)}/reassignment-history`, {}, API_ROOT);
+}
+
+export async function getAdminSlaAnalytics(params = {}) {
+  const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v != null && String(v).trim() !== ""));
+  const qs = new URLSearchParams(clean).toString();
+  return adminFetch(`/admin/analytics/sla${qs ? `?${qs}` : ""}`, {}, API_ROOT);
+}
+
+export async function getAdminSlaPolicies() {
+  return adminFetch("/admin/sla/policies", {}, API_ROOT);
+}
+
+export async function upsertAdminSlaPolicy(payload) {
+  return adminFetch("/admin/sla/policies", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}

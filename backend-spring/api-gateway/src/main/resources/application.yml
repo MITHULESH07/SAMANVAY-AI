@@ -30,7 +30,7 @@ spring:
         - id: orchestrator-service
           uri: ${ORCHESTRATOR_SERVICE_URL:http://127.0.0.1:8081}
           predicates:
-            - Path=/api/auth/**,/api/orchestrate/**,/api/workflows/**,/api/agents/**,/api/mcp/**,/api/profiles/**,/api/citizen/profile,/api/citizen/addresses,/api/citizen/addresses/**,/api/citizen/identity-records,/api/requests,/api/requests/**,/api/applications,/api/applications/**,/api/notifications,/api/notifications/**,/api/documents,/api/documents/metadata,/api/operator/**,/api/admin/operators,/api/admin/assignments,/api/admin/assignments/**,/api/admin/applications/**
+            - Path=/api/auth/**,/api/orchestrate/**,/api/workflows/**,/api/agents/**,/api/mcp/**,/api/profiles/**,/api/citizen/profile,/api/citizen/addresses,/api/citizen/addresses/**,/api/citizen/identity-records,/api/requests,/api/requests/**,/api/applications,/api/applications/**,/api/notifications,/api/notifications/**,/api/documents,/api/documents/metadata,/api/operator/**,/api/admin/operators,/api/admin/assignments,/api/admin/assignments/**,/api/admin/applications/**,/api/admin/analytics/sla,/api/admin/sla/**
         - id: document-service
           uri: ${DOCUMENT_SERVICE_URL:http://127.0.0.1:8083}
           predicates:

@@ -203,6 +203,7 @@ public class SamanvayDatabaseService {
         runSqlMigration("db/migration/V4__notifications.sql");
         runSqlMigration("db/migration/V5__workflow_bridge_idempotency.sql");
         runSqlMigration("db/migration/V6__secure_document_vault.sql");
+        runSqlMigration("db/migration/V7__sla_policies.sql");
 
         // Ensure every existing account has at least the CITIZEN role
         backfillCitizenRoles();
