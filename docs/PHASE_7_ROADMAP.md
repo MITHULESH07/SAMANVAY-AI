@@ -3,75 +3,175 @@
 **Baseline Commit:** `0cfb7fb40ea4a988a86e9c6bc917d2ad9166ee33` (Cycle 6 verified on local PostgreSQL 18 + GitHub Actions PostgreSQL 16.16)
 **Architecture Preserved:** Java 21 / Spring Boot 3.4.2 microservices · Spring Cloud Gateway · PostgreSQL + Flyway/SQL migrations · React 19 + Vite + Tailwind · MCP tools & agent orchestration · SSE real-time updates · Human-in-the-loop manual government verification.
 
-> **Core Invariant:** Aadhaar, PAN, and Voter ID lifecycles remain strictly independent. SAMANVAY AI never directly submits applications to live government portals or fabricates government approvals. Actual external submission and verification remain human-operated.
+> **Core Invariant:** Aadhaar, PAN, and Voter ID lifecycles remain strictly independent. SAMANVAY AI never directly submits applications to live government portals, never integrates with live government approval APIs, and never fabricates government outcomes. Actual external submission and verification remain human-operated.
 
 ---
 
 ## Current Baseline Summary
 
-### Completed (Do Not Duplicate)
-- Module 1: HS256 JWT + rotating HttpOnly refresh token auth, BCrypt(12), RBAC (`CITIZEN`, `OPERATOR`, `ADMIN`), brute-force lockout, rate limiting, security audit logs.
-- Module 2: Normalized PostgreSQL domain schema (`V2`: profiles, addresses, masked identity records, parent `service_requests`, child `service_operations`, `application_records`, immutable `application_status_history`, `document_metadata`, `application_documents`, `consent_records`, `application_execution_events`).
-- Module 3 (Cycles 1–6): Address CRUD (`GET/POST/PUT/DELETE /api/citizen/addresses`), service-specific `operator_service_assignments` (`V3`), strict claim ownership (no silent admin bypass), explicit `prepare → record-submission → start-verification → approve/reject` + `ADDITIONAL_INFO_REQUIRED`, single-connection JDBC transactions with canonical lock order, Admin UI (`/admin/assignments`, `/admin/users`, `/admin/audit-logs`, `/admin/queue`), real concurrent 12-service health probes, XSS-safe Markdown renderer, Gateway `InternalPathBlockWebFilter`, and CI PostgreSQL integration tests.
+### Implemented (Verified — Do Not Duplicate)
+- **Module 1 (Auth & RBAC):** HS256 JWT + rotating HttpOnly refresh token auth, BCrypt(12), RBAC (`CITIZEN`, `OPERATOR`, `ADMIN`), brute-force lockout, single-instance rate limiting, security audit logs.
+- **Module 2 (Domain Schema):** Normalized PostgreSQL schema (`V2`: profiles, addresses, masked identity records, parent `service_requests`, child `service_operations`, `application_records`, immutable `application_status_history`, `document_metadata`, `application_documents`, `consent_records`, `application_execution_events`).
+- **Module 3 (Cycles 1–6):** Address CRUD (`GET/POST/PUT/DELETE /api/citizen/addresses`), service-specific `operator_service_assignments` (`V3`), strict claim ownership (no silent admin bypass), explicit `prepare → record-submission → start-verification → approve/reject` + `ADDITIONAL_INFO_REQUIRED`, single-connection JDBC transactions with canonical lock order, Admin UI (`/admin/assignments`, `/admin/users`, `/admin/audit-logs`, `/admin/queue`), concurrent 12-service health probes, XSS-safe Markdown renderer, Gateway `InternalPathBlockWebFilter`, and CI PostgreSQL integration tests.
 
-### Partially Implemented / Missing High-Value Workflows
-1. **Citizen `ADDITIONAL_INFO_REQUIRED` UI & Notification Loop:** Backend `POST /api/applications/{id}/respond-info` exists, but Citizens do not yet have a dedicated UI card/banner + real-time notification when an operator requests info or records approval/rejection.
-2. **Document Vault & Application Attachment UI:** `document_metadata` and `application_documents` tables & APIs exist, but there is no end-to-end Citizen Document Vault UI to attach/reuse one uploaded proof across Aadhaar, PAN, and Voter ID, nor an Operator document preview panel in `/admin/queue`.
-3. **Orchestration → Module 2 Bridge:** AI Workspace (`/citizen/workspace`) creates `workflow_states` records via `/api/orchestrate`, while structured multi-service tracking uses `service_requests` / `application_records`. Bridging approved orchestration plans into real `service_requests` gives a seamless end-to-end citizen journey.
-4. **Admin Reassignment UI in `/admin/queue`:** Backend `POST /api/admin/applications/{id}/reassign` is complete and audited, but the UI modal to select a target operator and enter a mandatory reason is not yet built.
-5. **Operator & Admin SLA / Analytics Views:** Dashboards show live request counts, but lack per-service SLA aging, backlog by status, and turnaround metrics derived from `application_status_history`.
+### Partially Implemented / Planned Workflows
+1. **Citizen `ADDITIONAL_INFO_REQUIRED` UI & Notification Loop (Planned — 7.1):** Backend `POST /api/applications/{id}/respond-info` is *implemented*, but in-app notifications and the citizen response UI card are *not yet implemented*.
+2. **Secure Document Vault & Application Attachment UI (Partially Implemented — 7.2):** `document_metadata` / `application_documents` tables and metadata APIs exist, but private binary storage, signature/malware scanning, authorized streaming downloads, reuse UI, and operator preview are *not yet implemented*.
+3. **AI Workspace → Structured Application Bridge (Planned — 7.3):** `/citizen/workspace` produces `workflow_states` plans; converting citizen-confirmed plans into normalized `service_requests` + `DRAFT` `application_records` is *not yet implemented*.
+4. **Admin Reassignment Modal & SLA Analytics (Partially Implemented — 7.4):** Backend `POST /api/admin/applications/{id}/reassign` is *implemented* and audited; the reassignment modal and live SQL-backed SLA analytics are *not yet implemented*.
+5. **Scoped Real-Time SSE for Queues & Applications (Planned — 7.5):** Workspace orchestration SSE exists; scoped application/operator event streams without URL-embedded tokens are *not yet implemented*.
 
 ---
 
 ## Prioritized Phase 7 Modules
 
-### 7.1 Citizen Notifications & Additional-Info Response UI (**Recommended First Module**)
-- **Problem:** When an operator moves an application to `ADDITIONAL_INFO_REQUIRED`, `APPROVED`, or `REJECTED`, the citizen currently has to manually inspect each application detail page and cannot submit their response from the UI.
+### 7.1 Citizen Notifications & Additional-Info Response (**Recommended First Module**)
+- **Status:** Planned (not yet implemented or tested).
+- **Problem:** When an operator moves an application to `ADDITIONAL_INFO_REQUIRED`, `APPROVED`, or `REJECTED`, the citizen receives no in-app notification and cannot submit their response directly from the UI.
 - **Roles:** Citizen (primary), Operator (trigger), Admin (read-only audit).
-- **Backend:** `orchestrator-service` — new `V4__notifications.sql` table (`notifications`), internal creation inside `OperatorTransactionalService` (same single-connection transaction!), `GET /api/notifications`, `POST /api/notifications/{id}/read`, plus existing `POST /api/applications/{id}/respond-info`.
-- **Frontend:** `CitizenNavbar.jsx` (unread badge dropdown), `Applications.jsx` (prominent action banner when status is `ADDITIONAL_INFO_REQUIRED` with inline response form + optional document attachment + `additionalInfoRequest` display).
-- **Security:** Strictly owner-only (`notification.user_id == auth.userId`); cross-citizen read/mark-read returns `HTTP 403`. Zero internal operator remarks leaked in citizen notifications.
-- **Tests:** PostgreSQL integration test proving notification insert rolls back atomically on transaction failure; cross-citizen `403` test; browser E2E test (`OPR` requests info → `CIT` sees notification → responds → `OPR` resumes verification).
+- **Backend (`orchestrator-service`):**
+  - New idempotent migration `V4__notifications.sql` creating `notifications` with: `id`, `user_id` (FK to `user_accounts`), `application_id`, `service_code`, `notification_type` (`ADDITIONAL_INFO_REQUIRED`, `APPROVED`, `REJECTED`), `message`, `idempotency_key` (unique constraint), `created_at`, `read_at` (nullable).
+  - **Transactional creation:** Notification insertion executes inside the **same single-connection PostgreSQL transaction** as the status transition in `OperatorTransactionalService`. If the application transaction fails, the notification insert **must roll back**.
+  - **Deduplication / idempotency:** Unique `idempotency_key` (e.g., `applicationId + transitionVersion/status + notificationType`) prevents duplicate notifications on retried requests.
+  - **Endpoints:**
+    - `GET /api/notifications?page=&size=&unreadOnly=` — returns paginated notifications plus `unreadCount`.
+    - `POST /api/notifications/{id}/read` — marks notification read (sets `read_at = NOW()`).
+    - Existing `POST /api/applications/{id}/respond-info` — citizen response returning `ADDITIONAL_INFO_REQUIRED → UNDER_VERIFICATION` while preserving `assigned_operator_id`.
+  - **Ownership enforcement:** Every SQL query predicates directly on `WHERE user_id = ?` using the authenticated citizen ID from the verified JWT (never trusting client-supplied user IDs).
+  - **Data minimization:** Strictly forbid internal operator remarks (`internal_remarks`), sensitive identity numbers (Aadhaar/PAN/Voter ID), and confidential administrative metadata inside notification payloads.
+- **Delivery Mechanism:**
+  - Because scoped SSE is deferred to **Module 7.5**, Module 7.1 uses **unread notification polling** (e.g., 30-second interval while tab is visible, paused on hidden tab, aborted and cleared on unmount/logout).
+  - API response DTOs include stable notification `id`, `createdAt`, `readAt`, `notificationType`, and `applicationId` so Module 7.5 can push identical notification events over SSE without breaking existing clients.
+- **Frontend:** `CitizenNavbar.jsx` (unread count badge + paginated dropdown), `Applications.jsx` (action banner when status is `ADDITIONAL_INFO_REQUIRED` with inline response form and optional link to attach documents).
+- **Security:** Cross-citizen read/mark-read returns `HTTP 403` (or `404` without disclosing existence); zero internal remarks or raw IDs exposed.
+- **Tests:**
+  - PostgreSQL transaction rollback test (failure after notification insert leaves 0 notification rows).
+  - Duplicate notification prevention test (repeated/retried transition produces 1 row).
+  - Cross-citizen access rejection test.
+  - Pagination and `unreadCount` accuracy tests (before/after mark-read).
+  - Browser E2E: operator requests info → citizen polls/receives notification → citizen responds → operator resumes verification.
 - **Dependencies:** None (builds directly on Cycle 6 `OperatorTransactionalService`).
 - **Acceptance Criteria:**
-  1. Citizen receives in-app notification on `ADDITIONAL_INFO_REQUIRED`, `APPROVED`, and `REJECTED` (transactional with status update).
-  2. Citizen can submit response directly from `/citizen/applications/:id`.
-  3. Application returns to `UNDER_VERIFICATION` while preserving `assigned_operator_id`.
-  4. Parent request status remains accurately aggregated.
-  5. Cross-citizen notification/response access returns `HTTP 403`.
+  1. Notification insert and status update commit or roll back atomically in the same DB transaction.
+  2. Retries never create duplicate notifications (`idempotency_key` unique).
+  3. `GET /api/notifications` returns accurate `unreadCount` and deterministic pagination.
+  4. Citizen notification payloads contain zero `internal_remarks`, raw IDs, or admin-only metadata.
+  5. Polling starts only when authenticated, pauses when hidden, and cleans up on unmount/logout.
+  6. Cross-citizen notification/response access is rejected (`403`/`404`).
 
-### 7.2 Document Vault, Binary Storage Abstraction & Operator Document Review
-- **Problem:** Citizens cannot upload once and reuse a single Proof of Address across Aadhaar, PAN, and Voter ID in the UI, and operators cannot inspect attached documents inside `/admin/queue`.
-- **Roles:** Citizen, Operator (assigned service only), Admin.
-- **Backend:** `document-service` + `orchestrator-service` — pluggable storage interface (local encrypted dev vault / S3-compatible prod), file type/size validation (PDF/PNG/JPEG, max 5 MB), SHA-256 checksum, `POST /api/documents/upload`, `GET /api/documents/{id}/download`, reuse via existing `POST /api/applications/{id}/documents`.
-- **Frontend:** New `/citizen/documents` vault page, reusable picker in `Applications.jsx`, read-only document list + preview/download in `/admin/queue`.
-- **Security:** Ownership check for citizens; active service assignment + `VIEW_APPLICATIONS` check for operators; `Content-Disposition: attachment` + `X-Content-Type-Options: nosniff`; reject executable/polyglot MIME types.
-- **Tests:** Oversized/empty/invalid-MIME upload rejection; cross-citizen `403`; unassigned operator `403`; single document reused across 3 child applications.
+---
+
+### 7.2 Secure Document Vault & Operator Document Review
+- **Status:** Partially implemented (metadata schema & APIs exist; binary storage, scanning, streaming, and UI are *planned*).
+- **Problem:** Citizens cannot upload once and reuse a single proof across Aadhaar, PAN, and Voter ID in the UI, and operators cannot securely inspect attached proofs in `/admin/queue`.
+- **Roles:** Citizen, Operator (assigned service + attached application only), Admin.
+- **Storage Architecture (`document-service` + `orchestrator-service`):**
+  - Introduce a pluggable `DocumentStorageProvider` interface.
+  - **Local development storage:** Must write outside any public static web root (never served directly by Vite or Gateway static router).
+  - **Production storage:** Private S3-compatible object storage (no public buckets/ACLs).
+  - **Encryption at rest:** Managed encryption keys (KMS/SSE-KMS in production; documented local dev key env var for dev).
+  - **Content validation:** Verify actual **file magic bytes/signatures** (not just filename extensions or browser-supplied `Content-Type`). Support **PDF, PNG, and JPEG** only, with configurable max size (default e.g. 5 MB). Reject empty, executable, malformed, polyglot, and unsupported files.
+  - **Malware scanning:** Scan uploaded bytes (e.g., pluggable ClamAV/cloud scanner interface) **before** marking a document available to operators (`scan_status`: `PENDING`, `CLEAN`, `INFECTED`, `SCAN_FAILED` — fail closed on scan error/infection).
+  - **Integrity:** Compute and persist **SHA-256 checksum** on upload; verify on download/serving.
+- **Authorization & Downloads:**
+  - Citizens can access **only** their own documents.
+  - Operators can access **only** documents **explicitly attached to an application** for which they hold an active service assignment and `VIEW_APPLICATIONS` (or `VERIFY_DOCUMENTS`) permission.
+  - **Strict scope isolation:** Having access to one application must **never** grant an operator access to all other documents owned by the same citizen.
+  - Serve binaries strictly via **authenticated streaming endpoints** (`GET /api/documents/{id}/download`) or **short-lived authorized signed download links** — never public or predictable URLs.
+  - Always set `Content-Disposition: attachment` (or safe inline PDF/image preview policy) and `X-Content-Type-Options: nosniff`.
+- **Audit & Lifecycle:**
+  - Audit every upload, attach, view, download, detach/removal, and access-denied event in `audit_logs` (no raw document bytes or sensitive IDs in logs).
+  - Define retention, deletion, and orphan-cleanup policies (e.g., soft delete + scheduled cleanup of unattached expired files).
+  - **Safe detach:** Removing a document from one application deletes only the `application_documents` link row and **never** deletes the underlying `document_metadata` / object if reused by another application.
+- **Frontend:** New `/citizen/documents` vault page, reusable attachment picker in `Applications.jsx`, read-only attached-document list & authorized preview/download in `/admin/queue`.
+- **Tests:**
+  - Invalid MIME & spoofed file-signature rejection (e.g., EXE renamed `.pdf`).
+  - Oversized and zero-byte upload rejection.
+  - Malware scanner failure/infected file fail-closed behavior (unavailable to operators).
+  - Cross-citizen access rejection (`403`).
+  - Unassigned operator and cross-application document access rejection (`403`).
+  - Single document reused across `AADHAAR`, `PAN`, and `VOTER_ID`; detaching from `AADHAAR` keeps it intact for `PAN`/`VOTER_ID`.
+  - Download/preview authorization & SHA-256 verification.
 - **Dependencies:** None (can follow 7.1).
+- **Acceptance Criteria:**
+  1. Spoofed extensions/MIME types, empty files, oversized files, and scan-failed/infected files are rejected or quarantined before operator visibility.
+  2. No uploaded file is reachable via any public or predictable URL.
+  3. Operators cannot view unattached citizen documents or documents from unassigned services.
+  4. Detaching a shared document from one application leaves other application links intact.
+  5. All upload/attach/view/download/remove/denied actions produce audit entries.
 
-### 7.3 AI Workspace → Multi-Service `ServiceRequest` Bridge
-- **Problem:** Submitting a natural-language multi-service query in `/citizen/workspace` (e.g., *"I moved from Coimbatore to Bengaluru — update Aadhaar, PAN, and Voter ID"*) produces a `workflow_states` plan, but does not yet automatically convert citizen-confirmed plans into normalized `service_requests` + 3 independent `DRAFT` `application_records`.
+---
+
+### 7.3 AI Workspace to Structured Application Bridge
+- **Status:** Planned (not yet implemented or tested).
+- **Problem:** Natural-language multi-service queries in `/citizen/workspace` create `workflow_states` plans, but do not yet convert citizen-confirmed plans into normalized `service_requests` + independent `DRAFT` `application_records`.
 - **Roles:** Citizen.
-- **Backend:** `orchestrator-service` — `POST /api/orchestrate/{requestId}/confirm-plan` (owner-only, requires explicit consent record per selected service) creating the normalized `ServiceRequest` + N `DRAFT` `ApplicationRecord`s inside one transaction.
-- **Frontend:** `Workspace.jsx` confirmation card showing each detected service, required documents, consent checkboxes per service, and button to *"Create Draft Applications"* navigating directly to `/citizen/applications`.
-- **Security:** Admin cannot confirm/grant consent on behalf of citizen (`403`); consent for `AADHAAR` does not authorize `PAN` or `VOTER_ID`.
-- **Tests:** Plan confirmation creates 1 parent + 3 independent `DRAFT` apps (never `SUBMITTED`); idempotency check prevents duplicate requests on double-click.
-- **Dependencies:** 7.2 (optional document pre-link).
+- **Backend Trust Boundaries (`orchestrator-service`):**
+  - **Never trust AI-generated output** for service names, document requirements, eligibility decisions, or application statuses.
+  - Load the `workflow_states` plan strictly using the **authenticated citizen's identity** from the verified JWT (reject mismatched owners with `403`).
+  - Validate every selected service code against the **trusted backend service registry** (`AADHAAR`, `PAN`, `VOTER_ID`).
+  - Recalculate required documents and eligibility using **trusted deterministic backend rules** before returning confirmation preview or creating records.
+  - Require **separate explicit citizen consent** for every selected service (consent for `AADHAAR` never authorizes `PAN` or `VOTER_ID`). Admins cannot confirm or grant consent on behalf of a citizen (`403`).
+  - Create the parent `ServiceRequest`, N `ServiceOperation`s, N independent **`DRAFT`** `ApplicationRecord`s, consent records, and initial status history **atomically in one PostgreSQL transaction**.
+  - **Idempotency:** Enforce a client-supplied or workflow-derived idempotency key so repeated confirmation clicks never create duplicate requests or applications.
+  - **Status integrity:** Confirmation **must never** transition any application directly to `SUBMITTED`, `UNDER_VERIFICATION`, `APPROVED`, or `REJECTED`. Every created application starts in **`DRAFT`**, preserving independent Aadhaar, PAN, and Voter ID lifecycles.
+- **Frontend:** `Workspace.jsx` confirmation card displaying backend-validated services, trusted document checklist, per-service consent checkboxes, and *"Create Draft Applications"* action redirecting to `/citizen/applications`.
+- **Tests:**
+  - Cross-citizen workflow confirmation rejection (`403`).
+  - Unknown/AI-hallucinated service name rejection (`400`).
+  - Consent isolation test (consent for 1 service does not authorize others; admin blocked `403`).
+  - Atomic rollback test (failure creating 2nd child app rolls back parent request and 1st child app).
+  - Idempotency test (duplicate confirmation returns existing request without creating duplicates).
+  - Status integrity test (all created applications are strictly `DRAFT`).
+- **Dependencies:** Optionally enhanced by 7.2 (document pre-attachment); core bridge does not block on 7.2.
+- **Acceptance Criteria:**
+  1. All service codes, document lists, and eligibility outputs are recomputed server-side from trusted registries/rules.
+  2. One parent `ServiceRequest` and N independent `DRAFT` `ApplicationRecord`s are created atomically with per-service consent.
+  3. Repeated confirmation requests return the original request with zero duplicates.
+  4. Zero AI-confirmed applications bypass `DRAFT`.
+
+---
 
 ### 7.4 Admin Reassignment Modal & Operator SLA Analytics
-- **Problem:** `POST /api/admin/applications/{id}/reassign` works via API but has no UI modal. Operators/admins lack turnaround & backlog visibility derived from real DB rows.
-- **Roles:** Admin, Operator (read-only own stats).
-- **Backend:** `orchestrator-service` + `admin-service` — read-only aggregate endpoint `GET /api/admin/analytics/sla` computed from `application_records` and `application_status_history` (no hardcoded baselines!).
-- **Frontend:** Reassignment modal inside `OperatorQueue.jsx` (visible to `ADMIN` only; operator dropdown + mandatory reason input); SLA cards & per-service status breakdown on `/admin`.
-- **Security:** Only `ADMIN` can reassign; all overrides write `ADMIN_CLAIM_OVERRIDE` in history and audit logs.
-- **Tests:** Browser E2E reassign modal test; verify SLA counts match SQL aggregates.
+- **Status:** Partially implemented (backend `POST /api/admin/applications/{id}/reassign` is *implemented*; UI modal & live SLA analytics are *planned*).
+- **Problem:** Administrators lack a UI modal for explicit claim reassignment, and dashboards lack live turnaround/backlog metrics derived from real PostgreSQL rows.
+- **Roles:** Admin (reassign + platform SLA), Operator (read-only own service stats).
+- **Backend (`orchestrator-service` + `admin-service`):** Read-only `GET /api/admin/analytics/sla` computed directly from `application_records` and `application_status_history` (no hardcoded baselines or fake metrics).
+- **Frontend:** Reassignment modal in `OperatorQueue.jsx` (visible to `ADMIN` only; operator dropdown + mandatory reason textarea); SLA aging and per-service status cards on `/admin`.
+- **Security:** `ADMIN`-only reassignment; every override writes `ADMIN_CLAIM_OVERRIDE` in both `application_status_history` and `audit_logs` inside the existing single-connection transaction.
+- **Tests:** Browser E2E reassign modal test; SQL aggregate vs API SLA accuracy check; non-admin `403` test.
 - **Dependencies:** None.
+- **Acceptance Criteria:**
+  1. Admin can explicitly reassign or take over a claimed app via UI with a mandatory reason.
+  2. SLA metrics match live PostgreSQL rows with zero hardcoded offsets.
 
-### 7.5 Real-Time SSE Updates for Citizen & Operator Queues
-- **Problem:** Citizens and operators must manually refresh `/citizen/applications` and `/admin/queue` to see status changes performed by the other party.
-- **Roles:** Citizen, Operator, Admin.
-- **Backend:** `orchestrator-service` — scoped SSE topics (`GET /api/applications/{id}/events`, `GET /api/operator/events`) gated by owner/assignment JWT checks.
-- **Frontend:** Lightweight `EventSource` hook with graceful disconnect fallback in `Applications.jsx` and `OperatorQueue.jsx`.
-- **Security:** Never broadcast another citizen's events or unassigned-service operator events.
-- **Tests:** Cross-citizen & unassigned-operator SSE subscription rejected (`403`).
-- **Dependencies:** 7.1.
+---
+
+### 7.5 Secure Real-Time SSE for Citizen & Operator Queues
+- **Status:** Planned (not yet implemented or tested).
+- **Problem:** Citizens and operators must poll or manually refresh `/citizen/applications` and `/admin/queue` to see updates made by the other party.
+- **Browser Authentication Constraint:** Native browser `EventSource` does **not** support custom `Authorization` headers.
+  - **Prohibited:** **Never** place JWT access tokens or refresh tokens in URL query parameters (`?token=...`).
+  - **Approved Approaches (choose one during implementation):**
+    1. **Preferred — HttpOnly Cookie-Authenticated SSE:** Authenticate `EventSource` using an `HttpOnly; SameSite=Lax` (and `Secure` in HTTPS/prod) cookie compatible with Module 1's existing cookie session architecture; **OR**
+    2. **Bearer `fetch()` Streaming:** Consume `text/event-stream` via `fetch()` with explicit `Authorization: Bearer <token>` header and a lightweight SSE line parser.
+- **Authorization & Scoping:**
+  - Citizen application stream (`GET /api/applications/{id}/events`): strictly owner-only (`403` on cross-citizen).
+  - Operator queue stream (`GET /api/operator/events`): requires active `OPERATOR` role and filters emitted events **strictly** to services with an active assignment + `VIEW_APPLICATIONS` permission. Re-verify assignment on reconnect and revoke stream when assignment/role is revoked.
+  - Admin stream: requires active `ADMIN` role.
+- **Resilience & Lifecycle:**
+  - Periodic server heartbeats (e.g., 15–25s comment frame `: ping`) to keep proxies alive and detect stale connections.
+  - Explicit emitter cleanup on completion, timeout, client disconnect, and logout.
+  - Automatic client reconnection with bounded backoff and **graceful fallback to polling** (compatible with Module 7.1 notification polling).
+  - Strict event payload filtering so no cross-citizen or unassigned-service event can ever leak.
+- **Tests:**
+  - Unauthorized (`401`) and cross-citizen (`403`) SSE subscription rejection.
+  - Unassigned operator and revoked-assignment SSE rejection/termination.
+  - Expired/invalid JWT rejection (no tokens accepted via query param).
+  - Reconnect + fallback-to-polling behavior test.
+  - Zero cross-citizen event leakage under concurrent subscriptions.
+- **Dependencies:** 7.1 (reuses stable notification/event DTOs and polling fallback).
+- **Acceptance Criteria:**
+  1. Zero access or refresh tokens passed in URL query strings.
+  2. Citizens receive only their own events; operators receive only events for actively assigned services.
+  3. Heartbeats, disconnect cleanup, reconnect backoff, and polling fallback all operate cleanly.
