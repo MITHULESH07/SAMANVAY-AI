@@ -172,10 +172,72 @@ class Phase74ReassignmentAndSlaTests {
         SlaPolicyDto updated = sla.upsertPolicy(new UpdateSlaPolicyRequest("PAN", "PLATFORM_TOTAL", 96, 80, true, true), admPrincipal);
         assertEquals(96, updated.targetHours());
 
-        SlaAnalyticsResponse analytics = sla.computeAnalytics("PAN", null, null, 0, 10);
+        // 5. Transactional policy rollback when audit fails
+        sla.setPolicyFailureHook(SlaAnalyticsService.SlaFailureStage.AFTER_POLICY_AUDIT);
+        assertThrows(IllegalStateException.class, () ->
+                sla.upsertPolicy(new UpdateSlaPolicyRequest("PAN", "PLATFORM_TOTAL", 12, 80, true, true), admPrincipal));
+        sla.setPolicyFailureHook(SlaAnalyticsService.SlaFailureStage.NONE);
+        int persistedHours = sla.listPolicies().stream()
+                .filter(p -> "PAN".equals(p.serviceCode()) && "PLATFORM_TOTAL".equals(p.stage()))
+                .findFirst().orElseThrow().targetHours();
+        assertEquals(96, persistedHours, "Failed audit insert must roll back SLA policy update!");
+
+        // 6. Strict date & serviceCode validation
+        assertThrows(SlaAnalyticsService.BadRequestException.class, () -> sla.computeAnalytics("PAN", "not-a-date", null, 0, 10));
+        assertThrows(SlaAnalyticsService.BadRequestException.class, () -> sla.computeAnalytics("PAN", "2026-12-10", "2026-12-01", 0, 10));
+        assertThrows(SlaAnalyticsService.BadRequestException.class, () -> sla.computeAnalytics("PAN", "2024-01-01", "2026-12-01", 0, 10));
+        assertThrows(SlaAnalyticsService.BadRequestException.class, () -> sla.computeAnalytics("INVALID_SVC", null, null, 0, 10));
+
+        // 7. Reassignment negative authorization checks
+        AuthPrincipal citPrincipal = new AuthPrincipal(cit, cit.toLowerCase() + "@t.local", "Citizen", Set.of("CITIZEN"), "sid2", "samanvay-ai", 9999999999L);
+        assertThrows(OperatorTransactionalService.ForbiddenException.class,
+                () -> tx.executeAdminReassign(appId, citPrincipal, oprB, "Unauthorized non-admin"));
+        assertThrows(OperatorTransactionalService.NotFoundException.class,
+                () -> tx.executeAdminReassign("APP-NONEXISTENT-999", admPrincipal, oprB, "Missing app"));
+        assertThrows(OperatorTransactionalService.BadRequestException.class,
+                () -> tx.executeAdminReassign(appId, admPrincipal, cit, "Target is citizen not operator"));
+        assertThrows(OperatorTransactionalService.ForbiddenException.class,
+                () -> tx.executeAdminReassign(appId, admPrincipal, oprNoPerm, "Missing VIEW_APPLICATIONS"));
+
+        // 8. Scoped analytics date filter query (returns real DB matches without full history scan)
+        SlaAnalyticsResponse analytics = sla.computeAnalytics("PAN", "2026-01-01", "2026-12-31", 0, 10);
         assertTrue(analytics.success());
         assertTrue(analytics.totalApplications() >= 1);
         assertTrue(analytics.excludedDraftCount() >= 1);
+    }
+
+    @Test
+    void testStageSpecificRepeatedTransitionsAndInactivePolicy() {
+        SlaAnalyticsService engine = new SlaAnalyticsService(null, new ObjectMapper(), Clock.fixed(T0.plus(Duration.ofHours(60)), ZoneOffset.UTC));
+
+        // Repeated UNDER_VERIFICATION & two separate ADDITIONAL_INFO_REQUIRED pauses
+        List<HistoryPoint> history = List.of(
+                new HistoryPoint("READY_FOR_SUBMISSION", "SUBMITTED", T0, "OPERATOR"),                      // SUBMITTED: 0..4 (4h)
+                new HistoryPoint("SUBMITTED", "UNDER_VERIFICATION", T0.plus(Duration.ofHours(4)), "OPERATOR"), // UV1: 4..10 (6h)
+                new HistoryPoint("UNDER_VERIFICATION", "ADDITIONAL_INFO_REQUIRED", T0.plus(Duration.ofHours(10)), "OPERATOR"), // INFO1: 10..20 (10h)
+                new HistoryPoint("ADDITIONAL_INFO_REQUIRED", "UNDER_VERIFICATION", T0.plus(Duration.ofHours(20)), "CITIZEN"),  // UV2: 20..30 (10h)
+                new HistoryPoint("UNDER_VERIFICATION", "ADDITIONAL_INFO_REQUIRED", T0.plus(Duration.ofHours(30)), "OPERATOR"), // INFO2: 30..45 (15h)
+                new HistoryPoint("ADDITIONAL_INFO_REQUIRED", "UNDER_VERIFICATION", T0.plus(Duration.ofHours(45)), "CITIZEN")   // UV3: 45..60 (15h)
+        );
+        var app = new ApplicationSnapshot("A7", "REF-7", "AADHAAR", "UNDER_VERIFICATION", "OPR-1", "Op", T0, null, history);
+
+        assertEquals(4.0, engine.calculateStageHours(app, "SUBMITTED", T0.plus(Duration.ofHours(60))));
+        assertEquals(31.0, engine.calculateStageHours(app, "UNDER_VERIFICATION", T0.plus(Duration.ofHours(60))));
+        assertEquals(25.0, engine.calculateStageHours(app, "ADDITIONAL_INFO_REQUIRED", T0.plus(Duration.ofHours(60))));
+
+        // Stage policy evaluation for UNDER_VERIFICATION (31h / 48h -> WITHIN_SLA)
+        SlaPolicyDto uvPolicy = new SlaPolicyDto("P-UV", "AADHAAR", "UNDER_VERIFICATION", 48, 80, true, true, "SYSTEM", T0.toString());
+        assertEquals("WITHIN_SLA", engine.evaluateApplication(app, uvPolicy, T0.plus(Duration.ofHours(60))).slaState());
+
+        // Inactive policy returns POLICY_INACTIVE
+        SlaPolicyDto inactive = new SlaPolicyDto("P-OFF", "AADHAAR", "UNDER_VERIFICATION", 10, 80, true, false, "SYSTEM", T0.toString());
+        assertEquals("POLICY_INACTIVE", engine.evaluateApplication(app, inactive, T0.plus(Duration.ofHours(60))).slaState());
+
+        // Multiple pauses excluded from PLATFORM_TOTAL: 60h gross - 25h paused = 35h effective
+        EvaluatedSla totalEval = engine.evaluateApplication(app, POLICY_72H, T0.plus(Duration.ofHours(60)));
+        assertEquals(25.0, totalEval.pausedHours());
+        assertEquals(35.0, totalEval.effectiveElapsedHours());
+        assertEquals("WITHIN_SLA", totalEval.slaState());
     }
 
     private void seedUser(Connection conn, String id, String email, String role, String status) throws SQLException {

@@ -58,7 +58,11 @@ public class SlaAndReassignmentController {
             @RequestParam(defaultValue = "20") int size) {
         AuthPrincipal p = requireAdmin();
         if (p == null) return authError();
-        return ResponseEntity.ok(slaService.computeAnalytics(serviceCode, fromDate, toDate, page, size));
+        try {
+            return ResponseEntity.ok(slaService.computeAnalytics(serviceCode, fromDate, toDate, page, size));
+        } catch (SlaAnalyticsService.BadRequestException e) {
+            return error(HttpStatus.BAD_REQUEST, "INVALID_INPUT", e.getMessage());
+        }
     }
 
     @GetMapping("/api/admin/sla/policies")

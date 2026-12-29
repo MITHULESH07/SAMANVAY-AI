@@ -60,7 +60,17 @@ Phase 7.4 extends the existing architecture without duplicating authorization or
 
 ---
 
-## 5. Exact Test & Build Results
+## 5. Hardening Pass (Post-`6c03fff`)
+
+1. **Stage-Specific SLA Calculations:** Added `SlaAnalyticsService.calculateStageHours()` computing exact cumulative hours spent in `SUBMITTED`, `UNDER_VERIFICATION`, `ADDITIONAL_INFO_REQUIRED`, and `PLATFORM_TOTAL` across repeated transitions and multiple pauses, plus explicit `POLICY_INACTIVE` handling when `active = false`.
+2. **Scalable Scoped History Queries:** Replaced full-table `application_status_history` scan in `loadApplicationSnapshots()` with application-first filtering followed by chunked `WHERE application_id = ANY(?)` batches (500 IDs/chunk, zero N+1, immediate short-circuit when 0 apps match).
+3. **Strict Date & Service Validation:** Malformed ISO dates (`YYYY-MM-DD`), `fromDate > toDate`, date ranges `> 366` days, and invalid `serviceCode` values now return **`HTTP 400`** instead of silently becoming `null`. UTC boundaries (`00:00:00Z`–`23:59:59Z`) apply to `application_records.created_at`.
+4. **Transactional SLA Policy Updates:** `upsertPolicy()` now writes `sla_policies` and `audit_logs` on the **same PostgreSQL connection/transaction**, verified via injected `SlaFailureStage.AFTER_POLICY_AUDIT` rollback test.
+5. **Strengthened Reassignment & SLA Tests:** Added deterministic repeated-transition / multi-pause / inactive-policy tests, strict date validation tests, policy rollback test, and negative reassignment auth tests (non-admin `403`, missing app `404`, non-operator target `400`, missing `VIEW_APPLICATIONS` `403`).
+
+---
+
+## 6. Exact Test & Build Results
 
 ### PostgreSQL Integration & Unit Tests (`REQUIRE_POSTGRES_IT=true` on `127.0.0.1:5439/samanvay_qa`)
 | Suite | Tests | Failures | Errors | Skipped |
@@ -69,10 +79,10 @@ Phase 7.4 extends the existing architecture without duplicating authorization or
 | `Phase71NotificationsPostgresIntegrationTests` | 3 | 0 | 0 | 0 |
 | `Phase72DocumentVaultPostgresIntegrationTests` | 9 | 0 | 0 | 0 |
 | `Phase73WorkflowBridgePostgresIntegrationTests` | 4 | 0 | 0 | 0 |
-| `Phase74ReassignmentAndSlaTests` | 3 | 0 | 0 | 0 |
-| **Total** | **29** | **0** | **0** | **0** |
+| `Phase74ReassignmentAndSlaTests` | 4 | 0 | 0 | 0 |
+| **Total** | **30** | **0** | **0** | **0** |
 
-**Result:** `BUILD SUCCESS` (`59.498 s`, `EXIT 0`).
+**Result:** `BUILD SUCCESS` (`55.069 s`, `EXIT 0`).
 
 ### Frontend Production Build
 - `npm run build` (`vite build`): **EXIT 0** (`1,929` modules, `3.18s`).

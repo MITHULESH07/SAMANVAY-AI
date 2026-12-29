@@ -57,9 +57,16 @@ public class SlaAnalyticsService {
             Double platformTotalHours
     ) {}
 
+    public enum SlaFailureStage {
+        NONE,
+        AFTER_POLICY_UPSERT,
+        AFTER_POLICY_AUDIT
+    }
+
     private final SamanvayDatabaseService db;
     private final ObjectMapper mapper;
     private final Clock clock;
+    private volatile SlaFailureStage policyFailureHook = SlaFailureStage.NONE;
 
     @Autowired
     public SlaAnalyticsService(SamanvayDatabaseService db, ObjectMapper mapper) {
@@ -72,12 +79,60 @@ public class SlaAnalyticsService {
         this.clock = clock != null ? clock : Clock.systemUTC();
     }
 
-    // ==================== PURE DETERMINISTIC SLA EVALUATION ====================
+    void setPolicyFailureHook(SlaFailureStage stage) {
+        this.policyFailureHook = stage != null ? stage : SlaFailureStage.NONE;
+    }
 
+    // ==================== STAGE-SPECIFIC DURATION CALCULATIONS ====================
+
+    /**
+     * Computes exact cumulative hours spent in a specific lifecycle stage from authoritative
+     * status history transitions. Naturally supports repeated transitions and multiple pauses.
+     * Returns 0.0 when no history entry matches the requested stage.
+     */
+    public double calculateStageHours(ApplicationSnapshot app, String targetStage, Instant now) {
+        List<HistoryPoint> sorted = new ArrayList<>(app.history());
+        sorted.sort(Comparator.comparing(HistoryPoint::changedAt));
+        if (sorted.isEmpty()) return 0.0;
+
+        double totalHours = 0.0;
+        Instant stageStart = null;
+        for (HistoryPoint hp : sorted) {
+            if (targetStage.equalsIgnoreCase(hp.newStatus())) {
+                if (stageStart == null) {
+                    stageStart = hp.changedAt();
+                }
+            } else if (stageStart != null) {
+                if (hp.changedAt().isAfter(stageStart)) {
+                    totalHours += hoursBetween(stageStart, hp.changedAt());
+                }
+                stageStart = null;
+            }
+        }
+        if (stageStart != null && now.isAfter(stageStart)) {
+            totalHours += hoursBetween(stageStart, now);
+        }
+        return round2(Math.max(0.0, totalHours));
+    }
+
+    /**
+     * Evaluates an application against a configured policy for a specific stage or PLATFORM_TOTAL.
+     * Respects active/inactive policy flag (inactive policy returns POLICY_INACTIVE).
+     */
     public EvaluatedSla evaluateApplication(ApplicationSnapshot app, SlaPolicyDto policy, Instant now) {
+        if (policy == null || !policy.active()) {
+            return new EvaluatedSla("POLICY_INACTIVE", 0.0, 0.0, policy != null ? policy.targetHours() : 0, null, null, null, null);
+        }
         String st = app.status() != null ? app.status().toUpperCase() : "DRAFT";
         if ("DRAFT".equals(st) || "READY_FOR_SUBMISSION".equals(st) || "CANCELLED".equals(st) || "FAILED".equals(st)) {
             return new EvaluatedSla("EXCLUDED_DRAFT", 0.0, 0.0, policy.targetHours(), null, null, null, null);
+        }
+        if (!"PLATFORM_TOTAL".equalsIgnoreCase(policy.stage())) {
+            double stageHours = calculateStageHours(app, policy.stage(), now);
+            double warningAt = policy.targetHours() * (policy.warningThresholdPct() / 100.0);
+            String state = stageHours > policy.targetHours() ? "OVERDUE"
+                    : (stageHours >= warningAt ? "AT_RISK" : "WITHIN_SLA");
+            return new EvaluatedSla(state, stageHours, 0.0, policy.targetHours(), null, null, null, null);
         }
 
         List<HistoryPoint> sorted = new ArrayList<>(app.history());
@@ -234,8 +289,11 @@ public class SlaAnalyticsService {
         boolean active = req.active() != null ? req.active() : true;
         String id = "SLA-" + svc + "-" + stage;
 
-        try (Connection conn = db.openConnection();
-             PreparedStatement ps = conn.prepareStatement("""
+        Connection conn = null;
+        try {
+            conn = db.openConnection();
+            conn.setAutoCommit(false);
+            try (PreparedStatement ps = conn.prepareStatement("""
                      INSERT INTO sla_policies (id, service_code, stage, target_hours, warning_threshold_pct, pause_on_additional_info, active, updated_by, created_at, updated_at)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
                      ON CONFLICT (service_code, stage) DO UPDATE SET
@@ -246,22 +304,46 @@ public class SlaAnalyticsService {
                          updated_by = EXCLUDED.updated_by,
                          updated_at = NOW()
                      """)) {
-            ps.setString(1, id);
-            ps.setString(2, svc);
-            ps.setString(3, stage);
-            ps.setInt(4, req.targetHours());
-            ps.setInt(5, warnPct);
-            ps.setBoolean(6, pauseInfo);
-            ps.setBoolean(7, active);
-            ps.setString(8, admin.userId());
-            ps.executeUpdate();
-        } catch (SQLException e) {
-            throw new IllegalStateException("Failed to save SLA policy", e);
-        }
+                ps.setString(1, id);
+                ps.setString(2, svc);
+                ps.setString(3, stage);
+                ps.setInt(4, req.targetHours());
+                ps.setInt(5, warnPct);
+                ps.setBoolean(6, pauseInfo);
+                ps.setBoolean(7, active);
+                ps.setString(8, admin.userId());
+                ps.executeUpdate();
+            }
+            if (policyFailureHook == SlaFailureStage.AFTER_POLICY_UPSERT) {
+                throw new IllegalStateException("Injected failure after SLA policy upsert");
+            }
 
-        db.writeAuditLog(admin.userId(), "SLA_POLICY_UPDATED", "SLA_POLICY", id, "SUCCESS",
-                Map.of("serviceCode", svc, "stage", stage, "targetHours", req.targetHours(),
-                        "warningThresholdPct", warnPct, "pauseOnAdditionalInfo", pauseInfo, "active", active));
+            try (PreparedStatement aps = conn.prepareStatement("""
+                    INSERT INTO audit_logs (id, actor_id, action, resource_type, resource_id, timestamp, outcome, safe_metadata)
+                    VALUES (?, ?, 'SLA_POLICY_UPDATED', 'SLA_POLICY', ?, NOW(), 'SUCCESS', ?)
+                    """)) {
+                aps.setString(1, "AUD-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
+                aps.setString(2, admin.userId());
+                aps.setString(3, id);
+                aps.setString(4, mapper.writeValueAsString(Map.of(
+                        "serviceCode", svc, "stage", stage, "targetHours", req.targetHours(),
+                        "warningThresholdPct", warnPct, "pauseOnAdditionalInfo", pauseInfo, "active", active)));
+                aps.executeUpdate();
+            }
+            if (policyFailureHook == SlaFailureStage.AFTER_POLICY_AUDIT) {
+                throw new IllegalStateException("Injected failure after SLA policy audit insert");
+            }
+
+            conn.commit();
+        } catch (RuntimeException e) {
+            if (conn != null) try { conn.rollback(); } catch (SQLException ignored) {}
+            throw e;
+        } catch (Exception e) {
+            if (conn != null) try { conn.rollback(); } catch (SQLException ignored) {}
+            throw new IllegalStateException("Failed to save SLA policy atomically", e);
+        } finally {
+            if (conn != null) try { conn.setAutoCommit(true); conn.close(); } catch (SQLException ignored) {}
+        }
 
         return listPolicies().stream()
                 .filter(p -> p.serviceCode().equals(svc) && p.stage().equals(stage))
@@ -373,8 +455,19 @@ public class SlaAnalyticsService {
         }
 
         String svcFilter = (serviceCode != null && !serviceCode.isBlank()) ? serviceCode.trim().toUpperCase() : null;
-        Instant fromInstant = parseDateStart(fromDate);
-        Instant toInstant = parseDateEnd(toDate);
+        if (svcFilter != null && !VALID_SERVICES.contains(svcFilter)) {
+            throw new BadRequestException("Invalid serviceCode: " + svcFilter);
+        }
+        Instant fromInstant = parseDateStartStrict(fromDate);
+        Instant toInstant = parseDateEndStrict(toDate);
+        if (fromInstant != null && toInstant != null) {
+            if (fromInstant.isAfter(toInstant)) {
+                throw new BadRequestException("fromDate must not be later than toDate.");
+            }
+            if (Duration.between(fromInstant, toInstant).toDays() > 366) {
+                throw new BadRequestException("Date range must not exceed 366 days.");
+            }
+        }
 
         List<ApplicationSnapshot> apps = loadApplicationSnapshots(svcFilter, fromInstant, toInstant);
 
@@ -494,42 +587,68 @@ public class SlaAnalyticsService {
         }
         sql.append(" ORDER BY a.created_at DESC");
 
-        Map<String, List<HistoryPoint>> historyByApp = new HashMap<>();
         try (Connection conn = db.openConnection()) {
-            // 1 batched history query — zero N+1!
-            try (PreparedStatement hps = conn.prepareStatement("""
-                    SELECT application_id, previous_status, new_status, changed_at, change_source
-                    FROM application_status_history
-                    ORDER BY changed_at ASC
-                    """);
-                 ResultSet hrs = hps.executeQuery()) {
-                while (hrs.next()) {
-                    historyByApp.computeIfAbsent(hrs.getString("application_id"), k -> new ArrayList<>())
-                            .add(new HistoryPoint(
-                                    hrs.getString("previous_status"),
-                                    hrs.getString("new_status"),
-                                    hrs.getTimestamp("changed_at").toInstant(),
-                                    hrs.getString("change_source")));
-                }
-            }
-
-            List<ApplicationSnapshot> out = new ArrayList<>();
+            // 1. Filter applications FIRST (never scans full history table!)
+            List<Object[]> rawApps = new ArrayList<>();
+            List<String> appIds = new ArrayList<>();
             try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
                 for (int i = 0; i < params.size(); i++) ps.setObject(i + 1, params.get(i));
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         String id = rs.getString("id");
+                        appIds.add(id);
                         Timestamp sub = rs.getTimestamp("submitted_at");
                         Timestamp dec = rs.getTimestamp("decision_at");
-                        out.add(new ApplicationSnapshot(
+                        rawApps.add(new Object[]{
                                 id, rs.getString("application_reference"),
                                 rs.getString("service_code"), rs.getString("application_status"),
                                 rs.getString("assigned_operator_id"), rs.getString("operator_name"),
                                 sub != null ? sub.toInstant() : null,
-                                dec != null ? dec.toInstant() : null,
-                                historyByApp.getOrDefault(id, List.of())));
+                                dec != null ? dec.toInstant() : null
+                        });
                     }
                 }
+            }
+
+            if (appIds.isEmpty()) {
+                return List.of();
+            }
+
+            // 2. Fetch history strictly for matched applications in bounded chunks of 500 (zero N+1, zero full scan!)
+            Map<String, List<HistoryPoint>> historyByApp = new HashMap<>();
+            int chunkSize = 500;
+            for (int start = 0; start < appIds.size(); start += chunkSize) {
+                List<String> chunk = appIds.subList(start, Math.min(start + chunkSize, appIds.size()));
+                Array pgArray = conn.createArrayOf("varchar", chunk.toArray(new String[0]));
+                try (PreparedStatement hps = conn.prepareStatement("""
+                        SELECT application_id, previous_status, new_status, changed_at, change_source
+                        FROM application_status_history
+                        WHERE application_id = ANY(?)
+                        ORDER BY changed_at ASC
+                        """)) {
+                    hps.setArray(1, pgArray);
+                    try (ResultSet hrs = hps.executeQuery()) {
+                        while (hrs.next()) {
+                            historyByApp.computeIfAbsent(hrs.getString("application_id"), k -> new ArrayList<>())
+                                    .add(new HistoryPoint(
+                                            hrs.getString("previous_status"),
+                                            hrs.getString("new_status"),
+                                            hrs.getTimestamp("changed_at").toInstant(),
+                                            hrs.getString("change_source")));
+                        }
+                    }
+                } finally {
+                    pgArray.free();
+                }
+            }
+
+            List<ApplicationSnapshot> out = new ArrayList<>(rawApps.size());
+            for (Object[] r : rawApps) {
+                String id = (String) r[0];
+                out.add(new ApplicationSnapshot(
+                        id, (String) r[1], (String) r[2], (String) r[3],
+                        (String) r[4], (String) r[5], (Instant) r[6], (Instant) r[7],
+                        historyByApp.getOrDefault(id, List.of())));
             }
             return out;
         } catch (SQLException e) {
@@ -561,16 +680,16 @@ public class SlaAnalyticsService {
         return items.subList(from, to);
     }
 
-    private Instant parseDateStart(String s) {
+    private Instant parseDateStartStrict(String s) {
         if (s == null || s.isBlank()) return null;
         try { return LocalDate.parse(s.trim()).atStartOfDay(ZoneOffset.UTC).toInstant(); }
-        catch (Exception e) { return null; }
+        catch (Exception e) { throw new BadRequestException("Invalid fromDate (expected ISO YYYY-MM-DD): " + s); }
     }
 
-    private Instant parseDateEnd(String s) {
+    private Instant parseDateEndStrict(String s) {
         if (s == null || s.isBlank()) return null;
         try { return LocalDate.parse(s.trim()).plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().minusSeconds(1); }
-        catch (Exception e) { return null; }
+        catch (Exception e) { throw new BadRequestException("Invalid toDate (expected ISO YYYY-MM-DD): " + s); }
     }
 
     private Map<String, Object> parseJson(String raw) {
