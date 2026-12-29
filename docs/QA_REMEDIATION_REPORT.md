@@ -140,9 +140,54 @@ PostgreSQL `audit_logs` verified: `ADMIN_CLAIM_OVERRIDE (1)`, `OPERATOR_CLAIM_CO
 | **C4-04** | `ADMIN` silent bypass blocked on `OPR-A`'s claimed app | `HTTP 409` | `HTTP 409` | **PASS** |
 | **C4-05** | `OPR-A` full flow (`sub → verify → request-info`) | `200` each | `SUBMITTED → UNDER_VERIFICATION → ADDITIONAL_INFO_REQUIRED` | **PASS** |
 | **C4-06** | Citizen `respond-info` preserves claim ownership | `HTTP 200`, `owner=OPR-A` | `HTTP 200`, `owner='OPR-2026-0001'` | **PASS** |
-| **C4-07** | `ADMIN` explicit reassign `OPR-A → OPR-B` with reason | `HTTP 200`, `newOwner=OPR-B` | `HTTP 200`, `newOwner=CIT-21101E14` | **PASS** |
+| **C4-07** | `ADMIN` explicit reassign `OPR-A → OPR-B` with reason | `HTTP 200`, `newOwner=<OPR-B actual ID>` | `HTTP 200`, `newOwner=CIT-21101E14` *(note: Operator B was registered via `/api/auth/register` which assigns a `CIT-` prefix ID, then promoted to `OPERATOR` role; see Cycle 5 below for `OPR-C5A-* → OPR-C5B-*` automated verification)* | **PASS (ID clarified in Cycle 5)** |
 | **C4-08** | Audit log contains previous & new owner + reason | JSON metadata match | `{"reason":"Cycle 4 explicit takeover test","previousOperatorId":"OPR-2026-0001","newOperatorId":"CIT-21101E14","serviceCode":"AADHAAR"}` | **PASS** |
 | **C4-09** | Post-reassign: old owner `409`, new owner `200`, parent `PARTIALLY_COMPLETED` | `409` / `200` / `PARTIALLY_COMPLETED` | `409` / `200` / `PARTIALLY_COMPLETED` | **PASS** |
 
 ### Assessment Note
 These corrections close the operator claim-bypass and partial-transaction-write defects in the local isolated test environment. Full production readiness still requires production secret management, TLS/HTTPS termination (`COOKIE_SECURE=true`), restricted `CORS_ALLOWED_ORIGINS`, managed PostgreSQL HA/backups, and automated CI integration tests running against PostgreSQL.
+
+---
+
+## Cycle 5 — Authorization TOCTOU Elimination, Transactional Target Validation & Automated PostgreSQL Suite
+
+### Changes Applied
+1. **Eliminated authorization TOCTOU** (`OperatorTransactionalService.java`, `OperatorWorkflowController.java`):
+   - Moved authoritative role, `account_status = 'ACTIVE'`, active `operator_service_assignments`, and service-permission checks **inside the PostgreSQL transaction** with row-level `FOR UPDATE` locks.
+   - Removed duplicate controller-level permission pre-checks that could race with concurrent revocation.
+2. **Transactional reassignment target validation** (`OperatorTransactionalService.executeAdminReassign()`):
+   - Locks the application row, calling admin account row, target operator account row, and target assignment row inside one transaction.
+   - Rejects inactive targets, non-`OPERATOR` (e.g. `CITIZEN`) targets, and revoked/missing assignments with zero ownership change and zero misleading history.
+3. **Failure-injection hook & observable audit logging** (`OperatorTransactionalService.java`):
+   - Added package-private `FailureStage` hook (`AFTER_APP_UPDATE`, `AFTER_OP_UPDATE`, `AFTER_PARENT_AGGREGATION`, `AFTER_HISTORY_INSERT`, `AFTER_EVENT_INSERT`, `AFTER_AUDIT_INSERT`) used by integration tests to prove complete rollback.
+   - `recordClaimConflictAudit()` logs at `ERROR` level if persistence fails (never silently swallowed).
+4. **C4-07 Discrepancy Clarified**:
+   - In Cycle 4, `CIT-21101E14` **was** Operator B's actual user ID because `/api/auth/register` generates `CIT-`-prefixed IDs before promotion to `OPERATOR`. Cycle 5 additionally verifies reassignment using explicitly prefixed `OPR-C5A-*` → `OPR-C5B-*` accounts.
+
+### Test Results Separated by Category
+
+#### A. Automated PostgreSQL Integration Tests (`OperatorCycle5PostgresIntegrationTests`)
+Executed against live isolated PostgreSQL 18 (`127.0.0.1:5433/samanvay_qa`) via:
+`mvn -o -pl orchestrator-service -am test "-Dtest=OperatorCycle5PostgresIntegrationTests" "-Dsurefire.failIfNoSpecifiedTests=false"`
+- **Result:** `Tests run: 6, Failures: 0, Errors: 0, Skipped: 0` (`BUILD SUCCESS`, `17.75s`).
+
+| Test Method | Verified Behavior | Result |
+|-------------|-------------------|--------|
+| `revokedAssignmentBlockedInsideTransaction` | Revoked assignment throws `ForbiddenException`; status stays `DRAFT`, owner stays `NULL`. | **PASS** |
+| `disabledOperatorAccountBlockedInsideTransaction` | Disabled account throws `ForbiddenException`; status stays `DRAFT`. | **PASS** |
+| `removedPermissionBlockedInsideTransaction` | Permission stripped to `VIEW_APPLICATIONS` throws `ForbiddenException`. | **PASS** |
+| `reassignValidatesTargetTransactionallyAndTransfersOprAToOprB` | Blocks citizen target (`BadRequestException`), disabled target (`BadRequestException`), revoked assignment (`ForbiddenException`), transfers `OPR-C5A-* → OPR-C5B-*`, blocks old owner (`ClaimConflictException`), allows new owner (`SUBMITTED`). | **PASS** |
+| `concurrentClaimsAllowExactlyOneWinner` | Two threads race to claim the same unclaimed app under `FOR UPDATE`; exactly 1 wins. | **PASS** |
+
+#### B. Failure-Injection Rollback Tests (Part of Automated Suite)
+| Stage Injected | Verified Rollback Across App, Op, Parent, History, Events, Audit | Result |
+|----------------|------------------------------------------------------------------|--------|
+| `AFTER_APP_UPDATE` | Status `DRAFT`, owner `NULL`, counts unchanged | **PASS** |
+| `AFTER_OP_UPDATE` | Status `DRAFT`, owner `NULL`, counts unchanged | **PASS** |
+| `AFTER_PARENT_AGGREGATION` | Status `DRAFT`, owner `NULL`, counts unchanged | **PASS** |
+| `AFTER_HISTORY_INSERT` | Status `DRAFT`, owner `NULL`, counts unchanged | **PASS** |
+| `AFTER_EVENT_INSERT` | Status `DRAFT`, owner `NULL`, counts unchanged | **PASS** |
+| `AFTER_AUDIT_INSERT` | Status `DRAFT`, owner `NULL`, counts unchanged | **PASS** |
+
+#### C. Manual API & Browser Tests (Cycles 1–4)
+- Cycle 1–4 manual API, RBAC, IDOR, SSE, and real browser workflows remain verified in the sections above (rebuilt frontend `vite build`: `EXIT 0`, 1924 modules; packaged `orchestrator-service`: `EXIT 0`; all 13 isolated QA services `UP`).

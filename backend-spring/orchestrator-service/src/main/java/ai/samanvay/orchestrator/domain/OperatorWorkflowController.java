@@ -204,29 +204,20 @@ public class OperatorWorkflowController {
                                                       @RequestBody(required = false) AdminReassignRequest body) {
         AuthPrincipal p = requireAdmin();
         if (p == null) return adminRequired();
-        OperatorApplicationDto app = assignRepo.findOperatorApplicationById(applicationId);
-        if (app == null) return notFound("Application not found.");
         String targetOperatorId = body != null && body.operatorId() != null ? body.operatorId().trim() : "";
         String reason = body != null && body.reason() != null ? body.reason().trim() : "";
-        if (reason.isBlank()) return badRequest("A reason is required for administrator claim override/reassignment.");
 
-        // Admin may unassign (blank), take over to themselves, or assign to an actively assigned OPERATOR.
-        if (!targetOperatorId.isEmpty() && !targetOperatorId.equals(p.userId())) {
-            SamanvayDatabaseService.UserAccountRecord target = db.findAccountById(targetOperatorId);
-            if (target == null) return notFound("Target operator account not found.");
-            if (!target.roles().contains("OPERATOR")) {
-                return badRequest("Target user must hold the OPERATOR platform role.");
-            }
-            if (!assignRepo.hasPermission(targetOperatorId, app.serviceCode(), "VIEW_APPLICATIONS")) {
-                return badRequest("Target operator is not actively assigned to " + app.serviceCode() + ".");
-            }
-        }
-
+        // Authoritative target & admin validation executes INSIDE the PostgreSQL transaction
+        // with row-level locks (eliminating TOCTOU races on role/status/assignment revocation).
         try {
-            txService.executeAdminReassign(app.id(), p, targetOperatorId.isEmpty() ? null : targetOperatorId, reason);
-            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(app.id())));
+            txService.executeAdminReassign(applicationId, p, targetOperatorId.isEmpty() ? null : targetOperatorId, reason);
+            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(applicationId)));
         } catch (OperatorTransactionalService.NotFoundException e) {
             return notFound(e.getMessage());
+        } catch (OperatorTransactionalService.ForbiddenException e) {
+            return forbidden(e.getMessage());
+        } catch (OperatorTransactionalService.BadRequestException e) {
+            return badRequest(e.getMessage());
         }
     }
 
@@ -235,18 +226,10 @@ public class OperatorWorkflowController {
                                                 @RequestBody(required = false) OperatorActionRequest body) {
         AuthPrincipal p = CitizenJwtFilter.currentPrincipal();
         if (p == null) return unauthorized();
-        if (!p.isOperator() && !p.isAdmin()) return forbidden("Operator role required.");
-
-        OperatorApplicationDto app = assignRepo.findOperatorApplicationById(applicationId);
-        if (app == null) return notFound("Application not found.");
-        if (!p.isAdmin() && !(assignRepo.hasPermission(p.userId(), app.serviceCode(), "VERIFY_DOCUMENTS")
-                || assignRepo.hasPermission(p.userId(), app.serviceCode(), "UPDATE_STATUS"))) {
-            return forbidden("Missing VERIFY_DOCUMENTS or UPDATE_STATUS permission for " + app.serviceCode());
-        }
         String remarks = (body != null && body.remarks() != null && !body.remarks().isBlank())
                 ? body.remarks().trim() : "Application prepared and checked for manual portal submission.";
-        return runTxAction(p, app, ApplicationStatus.READY_FOR_SUBMISSION,
-                EnumSet.of(ApplicationStatus.DRAFT),
+        return runTxAction(p, applicationId, Set.of("VERIFY_DOCUMENTS", "UPDATE_STATUS"),
+                ApplicationStatus.READY_FOR_SUBMISSION, EnumSet.of(ApplicationStatus.DRAFT),
                 null, remarks, body != null ? body.internalRemarks() : null,
                 null, false, "OPERATOR_APPLICATION_PREPARED", "STATUS_UPDATED", Map.of());
     }
@@ -256,13 +239,6 @@ public class OperatorWorkflowController {
                                                       @RequestBody(required = false) OperatorActionRequest body) {
         AuthPrincipal p = CitizenJwtFilter.currentPrincipal();
         if (p == null) return unauthorized();
-        if (!p.isOperator() && !p.isAdmin()) return forbidden("Operator role required.");
-
-        OperatorApplicationDto app = assignRepo.findOperatorApplicationById(applicationId);
-        if (app == null) return notFound("Application not found.");
-        if (!p.isAdmin() && !assignRepo.hasPermission(p.userId(), app.serviceCode(), "UPDATE_STATUS")) {
-            return forbidden("Missing UPDATE_STATUS permission for " + app.serviceCode());
-        }
         if (body == null || !Boolean.TRUE.equals(body.confirmedExternalSubmission())) {
             return badRequest("Explicit confirmation (confirmedExternalSubmission=true) is required to record an external portal submission.");
         }
@@ -274,8 +250,8 @@ public class OperatorWorkflowController {
         String note = remarks.isBlank()
                 ? "Operator confirmed external portal submission (Ref: " + extRef + ")."
                 : remarks;
-        return runTxAction(p, app, ApplicationStatus.SUBMITTED,
-                EnumSet.of(ApplicationStatus.READY_FOR_SUBMISSION),
+        return runTxAction(p, applicationId, Set.of("UPDATE_STATUS"),
+                ApplicationStatus.SUBMITTED, EnumSet.of(ApplicationStatus.READY_FOR_SUBMISSION),
                 extRef.isBlank() ? null : extRef, note, body.internalRemarks(),
                 null, false, "OPERATOR_SUBMISSION_RECORDED", "MANUAL_SUBMISSION_RECORDED",
                 Map.of("externalReference", extRef));
@@ -286,19 +262,11 @@ public class OperatorWorkflowController {
                                                @RequestBody(required = false) OperatorActionRequest body) {
         AuthPrincipal p = CitizenJwtFilter.currentPrincipal();
         if (p == null) return unauthorized();
-        if (!p.isOperator() && !p.isAdmin()) return forbidden("Operator role required.");
-
-        OperatorApplicationDto app = assignRepo.findOperatorApplicationById(applicationId);
-        if (app == null) return notFound("Application not found.");
-        if (!p.isAdmin() && !(assignRepo.hasPermission(p.userId(), app.serviceCode(), "VERIFY_DOCUMENTS")
-                || assignRepo.hasPermission(p.userId(), app.serviceCode(), "UPDATE_STATUS"))) {
-            return forbidden("Missing VERIFY_DOCUMENTS or UPDATE_STATUS permission for " + app.serviceCode());
-        }
         String remarks = (body != null && body.remarks() != null && !body.remarks().isBlank())
                 ? body.remarks().trim()
                 : "Operator started manual verification on external portal.";
-        return runTxAction(p, app, ApplicationStatus.UNDER_VERIFICATION,
-                EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.ADDITIONAL_INFO_REQUIRED),
+        return runTxAction(p, applicationId, Set.of("VERIFY_DOCUMENTS", "UPDATE_STATUS"),
+                ApplicationStatus.UNDER_VERIFICATION, EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.ADDITIONAL_INFO_REQUIRED),
                 body != null ? body.externalPortalReference() : null, remarks,
                 body != null ? body.internalRemarks() : null,
                 null, true, "OPERATOR_VERIFICATION_STARTED", "STATUS_UPDATED", Map.of());
@@ -309,20 +277,13 @@ public class OperatorWorkflowController {
                                                      @RequestBody(required = false) OperatorActionRequest body) {
         AuthPrincipal p = CitizenJwtFilter.currentPrincipal();
         if (p == null) return unauthorized();
-        if (!p.isOperator() && !p.isAdmin()) return forbidden("Operator role required.");
-
-        OperatorApplicationDto app = assignRepo.findOperatorApplicationById(applicationId);
-        if (app == null) return notFound("Application not found.");
-        if (!p.isAdmin() && !assignRepo.hasPermission(p.userId(), app.serviceCode(), "REQUEST_INFORMATION")) {
-            return forbidden("Missing REQUEST_INFORMATION permission for " + app.serviceCode());
-        }
         String message = body != null && body.remarks() != null && !body.remarks().isBlank()
                 ? body.remarks().trim()
                 : (body != null && body.reason() != null ? body.reason().trim() : "");
         if (message.isBlank()) return badRequest("Please specify what additional information is required.");
 
-        return runTxAction(p, app, ApplicationStatus.ADDITIONAL_INFO_REQUIRED,
-                EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.UNDER_VERIFICATION),
+        return runTxAction(p, applicationId, Set.of("REQUEST_INFORMATION"),
+                ApplicationStatus.ADDITIONAL_INFO_REQUIRED, EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.UNDER_VERIFICATION),
                 null, "Additional information requested: " + message,
                 body != null ? body.internalRemarks() : null,
                 message, false, "OPERATOR_INFO_REQUESTED", "STATUS_UPDATED", Map.of());
@@ -333,13 +294,6 @@ public class OperatorWorkflowController {
                                             @RequestBody(required = false) OperatorActionRequest body) {
         AuthPrincipal p = CitizenJwtFilter.currentPrincipal();
         if (p == null) return unauthorized();
-        if (!p.isOperator() && !p.isAdmin()) return forbidden("Operator role required.");
-
-        OperatorApplicationDto app = assignRepo.findOperatorApplicationById(applicationId);
-        if (app == null) return notFound("Application not found.");
-        if (!p.isAdmin() && !assignRepo.hasPermission(p.userId(), app.serviceCode(), "APPROVE_APPLICATION")) {
-            return forbidden("Missing APPROVE_APPLICATION permission for " + app.serviceCode());
-        }
         String extRef = body != null && body.externalPortalReference() != null ? body.externalPortalReference().trim() : "";
         String remarks = body != null && body.remarks() != null ? body.remarks().trim() : "";
         if (extRef.isBlank() && remarks.isBlank()) {
@@ -348,8 +302,8 @@ public class OperatorWorkflowController {
         String note = remarks.isBlank()
                 ? "Operator recorded external portal approval (Ref: " + extRef + ")."
                 : remarks;
-        return runTxAction(p, app, ApplicationStatus.APPROVED,
-                EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.UNDER_VERIFICATION, ApplicationStatus.ADDITIONAL_INFO_REQUIRED),
+        return runTxAction(p, applicationId, Set.of("APPROVE_APPLICATION"),
+                ApplicationStatus.APPROVED, EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.UNDER_VERIFICATION, ApplicationStatus.ADDITIONAL_INFO_REQUIRED),
                 extRef.isBlank() ? null : extRef, note, body != null ? body.internalRemarks() : null,
                 null, true, "OPERATOR_APPROVAL_RECORDED", "APPLICATION_APPROVED",
                 Map.of("externalReference", extRef));
@@ -360,21 +314,14 @@ public class OperatorWorkflowController {
                                              @RequestBody(required = false) OperatorActionRequest body) {
         AuthPrincipal p = CitizenJwtFilter.currentPrincipal();
         if (p == null) return unauthorized();
-        if (!p.isOperator() && !p.isAdmin()) return forbidden("Operator role required.");
-
-        OperatorApplicationDto app = assignRepo.findOperatorApplicationById(applicationId);
-        if (app == null) return notFound("Application not found.");
-        if (!p.isAdmin() && !assignRepo.hasPermission(p.userId(), app.serviceCode(), "REJECT_APPLICATION")) {
-            return forbidden("Missing REJECT_APPLICATION permission for " + app.serviceCode());
-        }
         String reason = body != null && body.reason() != null && !body.reason().isBlank()
                 ? body.reason().trim()
                 : (body != null && body.remarks() != null ? body.remarks().trim() : "");
         if (reason.isBlank()) {
             return badRequest("A rejection reason is required.");
         }
-        return runTxAction(p, app, ApplicationStatus.REJECTED,
-                EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.UNDER_VERIFICATION, ApplicationStatus.ADDITIONAL_INFO_REQUIRED),
+        return runTxAction(p, applicationId, Set.of("REJECT_APPLICATION"),
+                ApplicationStatus.REJECTED, EnumSet.of(ApplicationStatus.SUBMITTED, ApplicationStatus.UNDER_VERIFICATION, ApplicationStatus.ADDITIONAL_INFO_REQUIRED),
                 body != null ? body.externalPortalReference() : null,
                 "Operator recorded rejection: " + reason,
                 body != null ? body.internalRemarks() : null,
@@ -382,19 +329,22 @@ public class OperatorWorkflowController {
                 Map.of("reason", reason));
     }
 
-    private ResponseEntity<?> runTxAction(AuthPrincipal actor, OperatorApplicationDto app,
+    private ResponseEntity<?> runTxAction(AuthPrincipal actor, String applicationId,
+                                          Set<String> requiredAnyPermissions,
                                           ApplicationStatus targetStatus, Set<ApplicationStatus> allowedFrom,
                                           String extRef, String remarks, String internalRemarks,
                                           String additionalInfo, boolean clearAdditionalInfo,
                                           String auditAction, String eventType, Map<String, Object> extraAudit) {
         try {
-            txService.executeOperatorTransition(app.id(), actor, targetStatus, allowedFrom,
-                    extRef, remarks, internalRemarks, additionalInfo, clearAdditionalInfo,
-                    auditAction, eventType, extraAudit);
-            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(app.id())));
+            txService.executeOperatorTransition(applicationId, actor, requiredAnyPermissions,
+                    targetStatus, allowedFrom, extRef, remarks, internalRemarks,
+                    additionalInfo, clearAdditionalInfo, auditAction, eventType, extraAudit);
+            return ResponseEntity.ok(Map.of("success", true, "application", assignRepo.findOperatorApplicationById(applicationId)));
         } catch (OperatorTransactionalService.ClaimConflictException e) {
-            txService.recordClaimConflictAudit(actor.userId(), app.id(), e.serviceCode, auditAction, e.currentOwner);
+            txService.recordClaimConflictAudit(actor.userId(), applicationId, e.serviceCode, auditAction, e.currentOwner);
             return conflict("ALREADY_CLAIMED", e.getMessage());
+        } catch (OperatorTransactionalService.ForbiddenException e) {
+            return forbidden(e.getMessage());
         } catch (OperatorTransactionalService.InvalidTransitionException e) {
             return conflict("INVALID_TRANSITION", e.getMessage());
         } catch (OperatorTransactionalService.NotFoundException e) {

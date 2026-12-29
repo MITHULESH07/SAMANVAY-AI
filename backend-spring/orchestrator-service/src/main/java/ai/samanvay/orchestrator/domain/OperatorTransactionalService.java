@@ -7,32 +7,40 @@ import ai.samanvay.common.domain.DomainStatuses.RequestStatus;
 import ai.samanvay.common.security.AuthPrincipal;
 import ai.samanvay.orchestrator.data.SamanvayDatabaseService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.sql.*;
 import java.util.*;
 
 /**
- * Single-connection PostgreSQL transaction coordinator for ALL operator and citizen
- * application lifecycle mutations:
- *   - prepare
- *   - record-submission
- *   - start-verification
- *   - request-info
- *   - citizen respond-info
- *   - approve
- *   - reject
- *   - admin reassign / claim override
+ * Single-connection PostgreSQL transaction coordinator for ALL operator, admin reassignment,
+ * and citizen application lifecycle mutations.
  *
- * Guarantees atomicity across:
- *   application_records + service_operations + service_requests +
- *   application_status_history + application_execution_events + audit_logs.
- *
- * Uses SELECT ... FOR UPDATE row-level locking on application_records so concurrent
- * requests cannot bypass claim ownership or leave partial state on any error.
+ * Cycle 5 hardening:
+ *  - Authoritative role, account status, active service assignment, and permission checks
+ *    execute INSIDE the transaction with row-level locks (FOR UPDATE) to eliminate TOCTOU.
+ *  - Admin reassignment target validation (exists, ACTIVE, OPERATOR role, active assignment,
+ *    VIEW_APPLICATIONS permission) executes INSIDE the transaction with row-level locks.
+ *  - Optional package-private FailureInjector hook allows real PostgreSQL integration tests
+ *    to verify full transaction rollback at every single write stage.
+ *  - Claim-conflict audit logging failures are logged at ERROR level (never silently swallowed).
  */
 @Service
 public class OperatorTransactionalService {
+
+    private static final Logger log = LoggerFactory.getLogger(OperatorTransactionalService.class);
+
+    public enum FailureStage {
+        NONE,
+        AFTER_APP_UPDATE,
+        AFTER_OP_UPDATE,
+        AFTER_PARENT_AGGREGATION,
+        AFTER_HISTORY_INSERT,
+        AFTER_EVENT_INSERT,
+        AFTER_AUDIT_INSERT
+    }
 
     public static class ClaimConflictException extends RuntimeException {
         public final String currentOwner;
@@ -52,6 +60,10 @@ public class OperatorTransactionalService {
         public ForbiddenException(String msg) { super(msg); }
     }
 
+    public static class BadRequestException extends RuntimeException {
+        public BadRequestException(String msg) { super(msg); }
+    }
+
     public static class InvalidTransitionException extends RuntimeException {
         public InvalidTransitionException(String msg) { super(msg); }
     }
@@ -67,17 +79,36 @@ public class OperatorTransactionalService {
             String assignedOperatorId
     ) {}
 
+    private record LockedAccount(
+            String id,
+            String status,
+            Set<String> roles
+    ) {}
+
     private final SamanvayDatabaseService db;
     private final ObjectMapper objectMapper;
+    private volatile FailureStage injectedFailure = FailureStage.NONE;
 
     public OperatorTransactionalService(SamanvayDatabaseService db, ObjectMapper objectMapper) {
         this.db = db;
         this.objectMapper = objectMapper;
     }
 
+    /** Test-only failure injection hook (defaults to NONE). */
+    void setInjectedFailure(FailureStage stage) {
+        this.injectedFailure = stage != null ? stage : FailureStage.NONE;
+    }
+
+    private void maybeFail(FailureStage stage) {
+        if (this.injectedFailure == stage) {
+            throw new IllegalStateException("Injected failure at stage: " + stage);
+        }
+    }
+
     public void executeOperatorTransition(
             String applicationId,
             AuthPrincipal actor,
+            Set<String> requiredAnyPermissions,
             ApplicationStatus targetStatus,
             Set<ApplicationStatus> requiredSourceStatuses,
             String externalPortalReference,
@@ -90,9 +121,32 @@ public class OperatorTransactionalService {
             Map<String, Object> extraAuditMeta) {
 
         runInTransaction(conn -> {
+            // 1. Lock application row
             LockedAppRow row = lockApplication(conn, applicationId);
-            enforceStrictClaimOwnership(conn, actor, row, auditAction);
 
+            // 2. Lock & verify actor account status + live platform roles INSIDE transaction
+            LockedAccount actorAccount = lockAndLoadAccount(conn, actor.userId());
+            if (actorAccount == null) {
+                throw new ForbiddenException("Actor account not found.");
+            }
+            if (!"ACTIVE".equalsIgnoreCase(actorAccount.status())) {
+                throw new ForbiddenException("Actor account is not active (status=" + actorAccount.status() + ").");
+            }
+            boolean isAdmin = actorAccount.roles().contains("ADMIN");
+            boolean isOperator = actorAccount.roles().contains("OPERATOR");
+            if (!isAdmin && !isOperator) {
+                throw new ForbiddenException("Operator or Administrator platform role required.");
+            }
+
+            // 3. For non-admin operators, lock active service assignment & check permission INSIDE transaction
+            if (!isAdmin) {
+                verifyActiveAssignmentAndPermission(conn, actor.userId(), row.serviceCode(), requiredAnyPermissions);
+            }
+
+            // 4. Strict claim ownership (NO silent admin bypass!)
+            enforceStrictClaimOwnership(actor, row);
+
+            // 5. Validate status transition
             if (requiredSourceStatuses != null && !requiredSourceStatuses.contains(row.status())) {
                 throw new InvalidTransitionException(
                         "Cannot execute " + auditAction + " while status is " + row.status()
@@ -104,7 +158,7 @@ public class OperatorTransactionalService {
                                 + " for " + row.applicationReference());
             }
 
-            // Acquire claim inside the SAME transaction (only if unclaimed)
+            // 6. Acquire claim atomically if unclaimed
             if (row.assignedOperatorId() == null) {
                 try (PreparedStatement ps = conn.prepareStatement(
                         "UPDATE application_records SET assigned_operator_id = ?, updated_at = NOW(), last_updated_at = NOW() WHERE id = ? AND assigned_operator_id IS NULL")) {
@@ -118,20 +172,28 @@ public class OperatorTransactionalService {
                 }
             }
 
+            // 7. Business mutations (each followed by test-only failure injection point)
             updateApplicationRow(conn, row.id(), targetStatus, externalPortalReference,
                     additionalInfoRequest, clearAdditionalInfo);
-            updateOperationStatus(conn, row.serviceOperationId(), DomainStatuses.mapToOperationStatus(targetStatus));
-            recalculateParentRequest(conn, row.serviceRequestId());
+            maybeFail(FailureStage.AFTER_APP_UPDATE);
 
-            String changeSource = actor.isAdmin() ? "ADMIN" : "OPERATOR";
+            updateOperationStatus(conn, row.serviceOperationId(), DomainStatuses.mapToOperationStatus(targetStatus));
+            maybeFail(FailureStage.AFTER_OP_UPDATE);
+
+            recalculateParentRequest(conn, row.serviceRequestId());
+            maybeFail(FailureStage.AFTER_PARENT_AGGREGATION);
+
+            String changeSource = isAdmin ? "ADMIN" : "OPERATOR";
             insertHistory(conn, row.id(), row.status().name(), targetStatus.name(),
                     actor.userId(), changeSource, remarks, internalRemarks,
                     externalPortalReference != null && !externalPortalReference.isBlank()
                             ? Map.of("externalPortalReference", externalPortalReference) : Map.of());
+            maybeFail(FailureStage.AFTER_HISTORY_INSERT);
 
             insertEvent(conn, row.serviceRequestId(), row.serviceOperationId(), row.id(),
                     eventType, changeSource, actor.userId(),
                     Map.of("from", row.status().name(), "to", targetStatus.name(), "serviceCode", row.serviceCode()));
+            maybeFail(FailureStage.AFTER_EVENT_INSERT);
 
             Map<String, Object> auditMeta = new LinkedHashMap<>();
             auditMeta.put("serviceCode", row.serviceCode());
@@ -139,6 +201,7 @@ public class OperatorTransactionalService {
             auditMeta.put("to", targetStatus.name());
             if (extraAuditMeta != null) auditMeta.putAll(extraAuditMeta);
             insertAudit(conn, actor.userId(), auditAction, "APPLICATION", row.id(), "SUCCESS", auditMeta);
+            maybeFail(FailureStage.AFTER_AUDIT_INSERT);
             return null;
         });
     }
@@ -152,86 +215,178 @@ public class OperatorTransactionalService {
             if (row.status() != ApplicationStatus.ADDITIONAL_INFO_REQUIRED) {
                 throw new InvalidTransitionException("This application is not currently awaiting additional information.");
             }
-            // Preserves row.assignedOperatorId() untouched!
             updateApplicationRow(conn, row.id(), ApplicationStatus.UNDER_VERIFICATION, null, null, true);
+            maybeFail(FailureStage.AFTER_APP_UPDATE);
+
             updateOperationStatus(conn, row.serviceOperationId(), OperationStatus.UNDER_VERIFICATION);
+            maybeFail(FailureStage.AFTER_OP_UPDATE);
+
             recalculateParentRequest(conn, row.serviceRequestId());
+            maybeFail(FailureStage.AFTER_PARENT_AGGREGATION);
 
             insertHistory(conn, row.id(), row.status().name(), ApplicationStatus.UNDER_VERIFICATION.name(),
                     citizen.userId(), "CITIZEN",
                     "Citizen provided requested information: " + responseText, null, Map.of());
+            maybeFail(FailureStage.AFTER_HISTORY_INSERT);
 
             insertEvent(conn, row.serviceRequestId(), row.serviceOperationId(), row.id(),
                     "STATUS_UPDATED", "CITIZEN", citizen.userId(),
                     Map.of("from", row.status().name(), "to", ApplicationStatus.UNDER_VERIFICATION.name(), "serviceCode", row.serviceCode()));
+            maybeFail(FailureStage.AFTER_EVENT_INSERT);
 
             insertAudit(conn, citizen.userId(), "CITIZEN_INFO_PROVIDED", "APPLICATION", row.id(), "SUCCESS",
                     Map.of("serviceCode", row.serviceCode(), "preservedOwner",
                             row.assignedOperatorId() != null ? row.assignedOperatorId() : "UNCLAIMED"));
+            maybeFail(FailureStage.AFTER_AUDIT_INSERT);
             return null;
         });
     }
 
     public void executeAdminReassign(String applicationId, AuthPrincipal admin, String newOperatorId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new BadRequestException("A reason is required for administrator claim override/reassignment.");
+        }
         runInTransaction(conn -> {
+            // 1. Lock application row
             LockedAppRow row = lockApplication(conn, applicationId);
-            String previousOwner = row.assignedOperatorId();
+
+            // 2. Lock & verify calling administrator is ACTIVE + holds ADMIN role INSIDE transaction
+            LockedAccount adminAcc = lockAndLoadAccount(conn, admin.userId());
+            if (adminAcc == null || !"ACTIVE".equalsIgnoreCase(adminAcc.status()) || !adminAcc.roles().contains("ADMIN")) {
+                throw new ForbiddenException("Active ADMIN role required for reassignment.");
+            }
+
             String normalizedNew = (newOperatorId == null || newOperatorId.isBlank()) ? null : newOperatorId.trim();
 
+            // 3. Validate target INSIDE transaction with row-level locks (unless unassign or explicit admin self-takeover)
+            if (normalizedNew != null && !normalizedNew.equals(admin.userId())) {
+                LockedAccount targetAcc = lockAndLoadAccount(conn, normalizedNew);
+                if (targetAcc == null) {
+                    throw new NotFoundException("Target operator account not found: " + normalizedNew);
+                }
+                if (!"ACTIVE".equalsIgnoreCase(targetAcc.status())) {
+                    throw new BadRequestException("Target operator account is not active (status=" + targetAcc.status() + ").");
+                }
+                if (!targetAcc.roles().contains("OPERATOR")) {
+                    throw new BadRequestException("Target user must hold the OPERATOR platform role.");
+                }
+                verifyActiveAssignmentAndPermission(conn, normalizedNew, row.serviceCode(), Set.of("VIEW_APPLICATIONS"));
+            }
+
+            String previousOwner = row.assignedOperatorId();
             try (PreparedStatement ps = conn.prepareStatement(
                     "UPDATE application_records SET assigned_operator_id = ?, last_updated_at = NOW(), updated_at = NOW(), version = version + 1 WHERE id = ?")) {
                 if (normalizedNew == null) ps.setNull(1, Types.VARCHAR); else ps.setString(1, normalizedNew);
                 ps.setString(2, row.id());
                 ps.executeUpdate();
             }
+            maybeFail(FailureStage.AFTER_APP_UPDATE);
 
             String desc = "Admin reassigned claim from "
                     + (previousOwner != null ? previousOwner : "UNCLAIMED")
                     + " to " + (normalizedNew != null ? normalizedNew : "UNCLAIMED")
-                    + ". Reason: " + reason;
+                    + ". Reason: " + reason.trim();
 
             insertHistory(conn, row.id(), row.status().name(), row.status().name(),
                     admin.userId(), "ADMIN", desc, null,
                     Map.of("action", "ADMIN_CLAIM_OVERRIDE",
                             "previousOperatorId", previousOwner != null ? previousOwner : "NONE",
                             "newOperatorId", normalizedNew != null ? normalizedNew : "UNCLAIMED"));
+            maybeFail(FailureStage.AFTER_HISTORY_INSERT);
 
             insertEvent(conn, row.serviceRequestId(), row.serviceOperationId(), row.id(),
                     "ADMIN_CLAIM_OVERRIDE", "ADMIN", admin.userId(),
                     Map.of("serviceCode", row.serviceCode(),
                             "previousOperatorId", previousOwner != null ? previousOwner : "NONE",
                             "newOperatorId", normalizedNew != null ? normalizedNew : "UNCLAIMED"));
+            maybeFail(FailureStage.AFTER_EVENT_INSERT);
 
             insertAudit(conn, admin.userId(), "ADMIN_CLAIM_OVERRIDE", "APPLICATION", row.id(), "SUCCESS",
                     Map.of("serviceCode", row.serviceCode(),
                             "previousOperatorId", previousOwner != null ? previousOwner : "NONE",
                             "newOperatorId", normalizedNew != null ? normalizedNew : "UNCLAIMED",
-                            "reason", reason));
+                            "reason", reason.trim()));
+            maybeFail(FailureStage.AFTER_AUDIT_INSERT);
             return null;
         });
     }
 
     /**
-     * Logs a claim conflict outside the rolled-back business transaction so the security audit
-     * record persists even though the conflicting mutation was rejected.
+     * Persists a claim-conflict audit event outside the rolled-back transaction.
+     * Logs prominently at ERROR level if persistence fails (never silently swallowed).
      */
     public void recordClaimConflictAudit(String actorId, String applicationId, String serviceCode, String action, String currentOwner) {
-        db.writeAuditLog(actorId, "OPERATOR_CLAIM_CONFLICT", "APPLICATION", applicationId, "CONFLICT",
-                Map.of("serviceCode", serviceCode, "action", action,
-                        "currentOwner", currentOwner != null ? currentOwner : "OTHER"));
+        try {
+            db.writeAuditLog(actorId, "OPERATOR_CLAIM_CONFLICT", "APPLICATION", applicationId, "CONFLICT",
+                    Map.of("serviceCode", serviceCode, "action", action,
+                            "currentOwner", currentOwner != null ? currentOwner : "OTHER"));
+        } catch (Exception e) {
+            log.error("CRITICAL: Failed to persist OPERATOR_CLAIM_CONFLICT audit log for actor={} app={} service={} action={}: {}",
+                    actorId, applicationId, serviceCode, action, e.getMessage(), e);
+        }
     }
 
     // ==================== PRIVATE TRANSACTIONAL HELPERS ====================
 
-    private void enforceStrictClaimOwnership(Connection conn, AuthPrincipal actor, LockedAppRow row, String action) {
-        // NO silent admin bypass! Every actor (including ADMIN) must either hold the claim
-        // or explicitly reassign/take over via POST /api/admin/applications/{id}/reassign.
+    private void enforceStrictClaimOwnership(AuthPrincipal actor, LockedAppRow row) {
         if (row.assignedOperatorId() != null && !row.assignedOperatorId().equals(actor.userId())) {
             throw new ClaimConflictException(
                     "This application is already claimed by " + row.assignedOperatorId()
                             + ". An administrator must explicitly reassign or take over the claim with a reason before making changes.",
                     row.assignedOperatorId(),
                     row.serviceCode());
+        }
+    }
+
+    private LockedAccount lockAndLoadAccount(Connection conn, String userId) throws SQLException {
+        String status;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT citizen_id, account_status FROM user_accounts WHERE citizen_id = ? FOR UPDATE")) {
+            ps.setString(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                status = rs.getString("account_status");
+            }
+        }
+        Set<String> roles = new LinkedHashSet<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ?")) {
+            ps.setString(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) roles.add(rs.getString("name").toUpperCase());
+            }
+        }
+        return new LockedAccount(userId, status, roles);
+    }
+
+    private void verifyActiveAssignmentAndPermission(Connection conn, String operatorId, String serviceCode,
+                                                     Set<String> requiredAnyPermissions) throws SQLException {
+        String sql = """
+                SELECT permissions FROM operator_service_assignments
+                WHERE operator_id = ? AND service_code = ? AND active = TRUE
+                FOR UPDATE
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, operatorId);
+            ps.setString(2, serviceCode);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new ForbiddenException("No active service assignment for operator " + operatorId + " on " + serviceCode + ".");
+                }
+                if (requiredAnyPermissions != null && !requiredAnyPermissions.isEmpty()) {
+                    String csv = rs.getString("permissions");
+                    Set<String> granted = new HashSet<>();
+                    if (csv != null && !csv.isBlank()) {
+                        for (String p : csv.split(",")) {
+                            if (!p.trim().isEmpty()) granted.add(p.trim().toUpperCase());
+                        }
+                    }
+                    boolean ok = requiredAnyPermissions.stream().anyMatch(granted::contains);
+                    if (!ok) {
+                        throw new ForbiddenException("Missing required permission " + requiredAnyPermissions + " for " + serviceCode + ".");
+                    }
+                }
+            }
         }
     }
 
