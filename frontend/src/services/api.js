@@ -310,6 +310,23 @@ export async function respondToApplicationInfo(applicationId, response) {
   }));
 }
 
+// ---- Phase 7.1: Citizen Notifications (Polling; future SSE-ready DTOs) ----
+export async function getNotifications({ page = 0, size = 10, unreadOnly = false, signal } = {}) {
+  const qs = new URLSearchParams({
+    page: String(page),
+    size: String(size),
+    unreadOnly: String(Boolean(unreadOnly)),
+  }).toString();
+  return handle(await apiFetch(`${BASE}/notifications?${qs}`, { signal }));
+}
+
+export async function markNotificationRead(notificationId, signal) {
+  return handle(await apiFetch(`${BASE}/notifications/${encodeURIComponent(notificationId)}/read`, {
+    method: "POST",
+    signal,
+  }));
+}
+
 export async function createServiceRequest(payload) {
   return handle(await apiFetch(`${BASE}/requests`, {
     method: "POST",

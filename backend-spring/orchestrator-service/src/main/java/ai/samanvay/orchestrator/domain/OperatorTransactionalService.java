@@ -39,7 +39,8 @@ public class OperatorTransactionalService {
         AFTER_PARENT_AGGREGATION,
         AFTER_HISTORY_INSERT,
         AFTER_EVENT_INSERT,
-        AFTER_AUDIT_INSERT
+        AFTER_AUDIT_INSERT,
+        AFTER_NOTIFICATION_INSERT
     }
 
     public static class ClaimConflictException extends RuntimeException {
@@ -76,7 +77,8 @@ public class OperatorTransactionalService {
             String citizenId,
             String serviceCode,
             ApplicationStatus status,
-            String assignedOperatorId
+            String assignedOperatorId,
+            int version
     ) {}
 
     private record LockedAccount(
@@ -202,6 +204,17 @@ public class OperatorTransactionalService {
             if (extraAuditMeta != null) auditMeta.putAll(extraAuditMeta);
             insertAudit(conn, actor.userId(), auditAction, "APPLICATION", row.id(), "SUCCESS", auditMeta);
             maybeFail(FailureStage.AFTER_AUDIT_INSERT);
+
+            // Phase 7.1: Transactional citizen notification inside the SAME connection & transaction
+            if (targetStatus == ApplicationStatus.ADDITIONAL_INFO_REQUIRED
+                    || targetStatus == ApplicationStatus.APPROVED
+                    || targetStatus == ApplicationStatus.REJECTED) {
+                String safeMsg = buildSafeCitizenNotificationMessage(row.serviceCode(), row.applicationReference(), targetStatus, additionalInfoRequest, remarks);
+                String idempotencyKey = row.id() + ":" + targetStatus.name() + ":" + row.version();
+                NotificationRepository.insertInTransaction(conn, row.citizenId(), row.id(),
+                        row.serviceCode(), targetStatus.name(), safeMsg, idempotencyKey);
+                maybeFail(FailureStage.AFTER_NOTIFICATION_INSERT);
+            }
             return null;
         });
     }
@@ -407,7 +420,7 @@ public class OperatorTransactionalService {
         String sql = """
                 SELECT ar.id, ar.application_reference, ar.service_operation_id,
                        so.service_request_id, sr.citizen_id, ar.service_code,
-                       ar.application_status, ar.assigned_operator_id
+                       ar.application_status, ar.assigned_operator_id, ar.version
                 FROM application_records ar
                 JOIN service_operations so ON so.id = ar.service_operation_id
                 JOIN service_requests sr ON sr.id = so.service_request_id
@@ -429,10 +442,27 @@ public class OperatorTransactionalService {
                         rs.getString("citizen_id"),
                         rs.getString("service_code"),
                         ApplicationStatus.valueOf(rs.getString("application_status")),
-                        rs.getString("assigned_operator_id")
+                        rs.getString("assigned_operator_id"),
+                        rs.getInt("version")
                 );
             }
         }
+    }
+
+    private String buildSafeCitizenNotificationMessage(String serviceCode, String appRef,
+                                                       ApplicationStatus status, String additionalInfo, String remarks) {
+        return switch (status) {
+            case ADDITIONAL_INFO_REQUIRED -> {
+                String info = (additionalInfo != null && !additionalInfo.isBlank()) ? additionalInfo.trim() : "Please provide the requested supporting details.";
+                yield serviceCode + " application " + appRef + " requires additional information: " + info;
+            }
+            case APPROVED -> serviceCode + " application " + appRef + " has an operator-recorded approval outcome.";
+            case REJECTED -> {
+                String safeReason = (remarks != null && !remarks.isBlank()) ? remarks.trim() : "Please check your application timeline for details.";
+                yield serviceCode + " application " + appRef + " has an operator-recorded rejection outcome. " + safeReason;
+            }
+            default -> serviceCode + " application " + appRef + " status updated to " + status.name() + ".";
+        };
     }
 
     private void updateApplicationRow(Connection conn, String appId, ApplicationStatus status,

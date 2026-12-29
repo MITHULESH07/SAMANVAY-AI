@@ -242,7 +242,38 @@ public class DomainApiController {
         ApplicationRecordDto app = repo.findApplicationById(applicationId);
         if (app == null) return notFound("Application not found.");
         if (!canReadCitizen(p, app.citizenId())) return forbidden("Not authorized to view this application.");
-        return ResponseEntity.ok(app);
+        return ResponseEntity.ok(enrichApplicationForView(app));
+    }
+
+    private Map<String, Object> enrichApplicationForView(ApplicationRecordDto app) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", app.id());
+        out.put("applicationReference", app.applicationReference());
+        out.put("serviceOperationId", app.serviceOperationId());
+        out.put("serviceRequestId", app.serviceRequestId());
+        out.put("citizenId", app.citizenId());
+        out.put("serviceCode", app.serviceCode());
+        out.put("externalPortalReference", app.externalPortalReference());
+        out.put("applicationStatus", app.applicationStatus());
+        out.put("submittedAt", app.submittedAt());
+        out.put("lastUpdatedAt", app.lastUpdatedAt());
+        out.put("decisionAt", app.decisionAt());
+        out.put("createdAt", app.createdAt());
+        out.put("updatedAt", app.updatedAt());
+        out.put("version", app.version());
+        out.put("documents", app.documents());
+        // Expose safe citizen-facing additionalInfoRequest & assignedOperatorId (no internal remarks!)
+        try (var conn = db.openConnection();
+             var ps = conn.prepareStatement("SELECT additional_info_request, assigned_operator_id FROM application_records WHERE id = ?")) {
+            ps.setString(1, app.id());
+            try (var rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    out.put("additionalInfoRequest", rs.getString("additional_info_request"));
+                    out.put("assignedOperatorId", rs.getString("assigned_operator_id"));
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
     }
 
     @GetMapping("/api/applications/{applicationId}/history")

@@ -6,6 +6,7 @@ import {
   getApplicationHistory,
   getServiceRequests,
   checkApplicationStatus,
+  respondToApplicationInfo,
 } from "../services/api"
 import {
   ArrowLeft,
@@ -171,6 +172,10 @@ export default function Applications() {
   const [detail, setDetail] = useState(null)
   const [history, setHistory] = useState([])
   const [detailLoading, setDetailLoading] = useState(false)
+  const [infoResponse, setInfoResponse] = useState("")
+  const [submittingInfo, setSubmittingInfo] = useState(false)
+  const [infoError, setInfoError] = useState(null)
+  const [infoSuccess, setInfoSuccess] = useState(null)
   const [profile] = useState(() => {
     try { return getCitizenProfile() } catch { return null }
   })
@@ -389,7 +394,62 @@ export default function Applications() {
             </div>
 
             <div className="bg-white dark:bg-night-surface border border-slate-200/80 dark:border-night-border rounded-2xl p-5 shadow-soft">
-              {app.status === "READY_FOR_REVIEW" ? (
+              {status === "ADDITIONAL_INFO_REQUIRED" ? (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    if (!infoResponse.trim()) return
+                    setSubmittingInfo(true)
+                    setInfoError(null)
+                    setInfoSuccess(null)
+                    try {
+                      await respondToApplicationInfo(app.id, infoResponse.trim())
+                      setInfoResponse("")
+                      setInfoSuccess("Your response has been submitted. Your application is back under verification.")
+                      const [d, h] = await Promise.all([
+                        getApplicationDetail(app.id),
+                        getApplicationHistory(app.id).catch(() => ({ history: [] })),
+                      ])
+                      setDetail(d)
+                      setHistory(Array.isArray(h?.history) ? h.history : [])
+                      await loadApps()
+                    } catch (err) {
+                      setInfoError(err.message || "Failed to submit response.")
+                    } finally {
+                      setSubmittingInfo(false)
+                    }
+                  }}
+                  className="space-y-3"
+                >
+                  <div className="flex items-center gap-2 font-bold text-sm text-amber-700 dark:text-amber-300">
+                    <ClipboardCheck size={17} /> Additional Information Required
+                  </div>
+                  <div className="text-xs font-medium text-slate-600 dark:text-slate-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl p-3">
+                    {app.additionalInfoRequest || "Please provide the requested supporting details for verification."}
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={infoResponse}
+                    onChange={(e) => setInfoResponse(e.target.value)}
+                    placeholder="Enter the requested information..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-elevated text-xs dark:text-white"
+                    required
+                  />
+                  {infoError && (
+                    <div className="text-xs text-rose-600 dark:text-rose-400">{infoError}</div>
+                  )}
+                  <Button type="submit" size="sm" disabled={submittingInfo || !infoResponse.trim()}>
+                    {submittingInfo ? "Submitting..." : "Submit Response"}
+                  </Button>
+                </form>
+              ) : infoSuccess ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 font-bold text-sm text-emerald-700 dark:text-emerald-300">
+                    <ShieldCheck size={17} /> Response Submitted
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{infoSuccess}</p>
+                </div>
+              ) : app.status === "READY_FOR_REVIEW" ? (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2 font-bold text-sm text-amber-700 dark:text-amber-300">
                     <ClipboardCheck size={17} /> Action Required

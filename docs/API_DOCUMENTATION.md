@@ -58,3 +58,10 @@ All protected routes are accessed via the API Gateway (`http://localhost:3001`) 
 |--------|------|------|-------------|
 | `GET` | `/api/admin/health` | `OPERATOR` / `ADMIN` | Live actuator probe aggregator across all 12 services (2s timeout, 10s cache) |
 | `GET` | `/actuator/health` | Public | Lightweight service health endpoint |
+
+## 6. Citizen Notifications (Phase 7.1)
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/notifications?page=0&size=20&unreadOnly=false` | `CITIZEN` (owner-scoped) | Paginated notifications (`created_at DESC, id DESC`, max `size=50`) + `unreadCount`. Operators without `CITIZEN` role receive `403`. |
+| `POST` | `/api/notifications/{id}/read` | `CITIZEN` (owner-scoped) | Idempotently sets `read_at = COALESCE(read_at, NOW())`. Returns `404` for nonexistent or cross-citizen IDs. |

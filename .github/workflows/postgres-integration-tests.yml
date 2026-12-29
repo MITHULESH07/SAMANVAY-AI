@@ -55,24 +55,27 @@ jobs:
           PGPASSWORD="$QA_DB_PASSWORD" psql -h localhost -p 5432 -U "$QA_DB_USER" -d samanvay_ci -v ON_ERROR_STOP=1 \
             -f backend-spring/orchestrator-service/src/main/resources/db/migration/V1__auth_and_authorization.sql \
             -f backend-spring/orchestrator-service/src/main/resources/db/migration/V2__domain_data_architecture.sql \
-            -f backend-spring/orchestrator-service/src/main/resources/db/migration/V3__operator_assignments_and_address_primary.sql
+            -f backend-spring/orchestrator-service/src/main/resources/db/migration/V3__operator_assignments_and_address_primary.sql \
+            -f backend-spring/orchestrator-service/src/main/resources/db/migration/V4__notifications.sql
 
-      - name: Run OperatorCycle5PostgresIntegrationTests (fail if skipped)
+      - name: Run PostgreSQL integration tests (fail if skipped)
         working-directory: backend-spring
         run: |
           mvn -B -pl orchestrator-service -am test \
-            "-Dtest=OperatorCycle5PostgresIntegrationTests" \
+            "-Dtest=OperatorCycle5PostgresIntegrationTests,Phase71NotificationsPostgresIntegrationTests" \
             "-Dsurefire.failIfNoSpecifiedTests=false"
 
       - name: Assert integration tests were not skipped
         run: |
-          REPORT="backend-spring/orchestrator-service/target/surefire-reports/TEST-ai.samanvay.orchestrator.domain.OperatorCycle5PostgresIntegrationTests.xml"
-          test -f "$REPORT"
-          SKIPPED=$(grep -o 'skipped="[0-9]*"' "$REPORT" | head -n1 | tr -dc '0-9')
-          TESTS=$(grep -o 'tests="[0-9]*"' "$REPORT" | head -n1 | tr -dc '0-9')
-          echo "Tests=$TESTS Skipped=$SKIPPED"
-          test "${TESTS:-0}" -gt 0
-          test "${SKIPPED:-1}" -eq 0
+          for CLS in OperatorCycle5PostgresIntegrationTests Phase71NotificationsPostgresIntegrationTests; do
+            REPORT="backend-spring/orchestrator-service/target/surefire-reports/TEST-ai.samanvay.orchestrator.domain.${CLS}.xml"
+            test -f "$REPORT"
+            SKIPPED=$(grep -o 'skipped="[0-9]*"' "$REPORT" | head -n1 | tr -dc '0-9')
+            TESTS=$(grep -o 'tests="[0-9]*"' "$REPORT" | head -n1 | tr -dc '0-9')
+            echo "${CLS}: Tests=$TESTS Skipped=$SKIPPED"
+            test "${TESTS:-0}" -gt 0
+            test "${SKIPPED:-1}" -eq 0
+          done
 
       - name: Upload Surefire test reports
         if: always()

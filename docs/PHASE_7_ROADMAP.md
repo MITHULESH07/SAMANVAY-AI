@@ -15,7 +15,7 @@
 - **Module 3 (Cycles 1–6):** Address CRUD (`GET/POST/PUT/DELETE /api/citizen/addresses`), service-specific `operator_service_assignments` (`V3`), strict claim ownership (no silent admin bypass), explicit `prepare → record-submission → start-verification → approve/reject` + `ADDITIONAL_INFO_REQUIRED`, single-connection JDBC transactions with canonical lock order, Admin UI (`/admin/assignments`, `/admin/users`, `/admin/audit-logs`, `/admin/queue`), concurrent 12-service health probes, XSS-safe Markdown renderer, Gateway `InternalPathBlockWebFilter`, and CI PostgreSQL integration tests.
 
 ### Partially Implemented / Planned Workflows
-1. **Citizen `ADDITIONAL_INFO_REQUIRED` UI & Notification Loop (Planned — 7.1):** Backend `POST /api/applications/{id}/respond-info` is *implemented*, but in-app notifications and the citizen response UI card are *not yet implemented*.
+1. **Citizen `ADDITIONAL_INFO_REQUIRED` UI & Notification Loop (Implemented & Tested — 7.1):** `V4__notifications.sql`, transactional notification inserts, `GET /api/notifications`, `POST /api/notifications/{id}/read`, `NotificationBell.jsx` (30s polling), and `Applications.jsx` inline response form are *implemented and verified* (see `docs/PHASE_7_1_IMPLEMENTATION_REPORT.md`).
 2. **Secure Document Vault & Application Attachment UI (Partially Implemented — 7.2):** `document_metadata` / `application_documents` tables and metadata APIs exist, but private binary storage, signature/malware scanning, authorized streaming downloads, reuse UI, and operator preview are *not yet implemented*.
 3. **AI Workspace → Structured Application Bridge (Planned — 7.3):** `/citizen/workspace` produces `workflow_states` plans; converting citizen-confirmed plans into normalized `service_requests` + `DRAFT` `application_records` is *not yet implemented*.
 4. **Admin Reassignment Modal & SLA Analytics (Partially Implemented — 7.4):** Backend `POST /api/admin/applications/{id}/reassign` is *implemented* and audited; the reassignment modal and live SQL-backed SLA analytics are *not yet implemented*.
@@ -25,8 +25,8 @@
 
 ## Prioritized Phase 7 Modules
 
-### 7.1 Citizen Notifications & Additional-Info Response (**Recommended First Module**)
-- **Status:** Planned (not yet implemented or tested).
+### 7.1 Citizen Notifications & Additional-Info Response (**Implemented & Tested**)
+- **Status:** Implemented & verified (13/13 PostgreSQL integration tests + full Browser E2E PASS). See [PHASE_7_1_IMPLEMENTATION_REPORT.md](PHASE_7_1_IMPLEMENTATION_REPORT.md).
 - **Problem:** When an operator moves an application to `ADDITIONAL_INFO_REQUIRED`, `APPROVED`, or `REJECTED`, the citizen receives no in-app notification and cannot submit their response directly from the UI.
 - **Roles:** Citizen (primary), Operator (trigger), Admin (read-only audit).
 - **Backend (`orchestrator-service`):**

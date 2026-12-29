@@ -13,6 +13,7 @@ import {
 import { useApp } from "../context/AppContext"
 import { citizenLogout, getCitizenToken, hasRole } from "../services/api"
 import { getCitizenProfile, firstNameOf } from "../utils/citizenProfile"
+import NotificationBell from "./NotificationBell"
 import { cn } from "../utils/cn"
 
 const LINKS = [
@@ -93,6 +94,7 @@ export default function CitizenNavbar() {
         )}
 
         <div className="flex items-center gap-2 shrink-0">
+          {!isLanding && loggedIn && <NotificationBell />}
           {!isLanding && profile && (
             <Link
               to="/citizen/profile"
