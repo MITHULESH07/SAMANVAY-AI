@@ -112,7 +112,7 @@ export default function WorkflowConfirmCard({ workflowId }) {
         <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
           <AlertTriangle size={14} className="shrink-0 mt-0.5" />
           <span>
-            These applications have been created as <strong>DRAFT</strong> inside SAMANVAY AI. They have <strong>not</strong> been submitted to any government portal.
+            These applications have been created as <strong>DRAFT</strong> inside SAMANVAY AI. They have <strong>not</strong> been submitted to any government portal. Open any application below to upload its required documents in the Secure Document Vault.
           </span>
         </div>
 

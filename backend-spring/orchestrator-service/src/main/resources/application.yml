@@ -4,8 +4,24 @@ server:
 spring:
   application:
     name: orchestrator-service
+  servlet:
+    multipart:
+      max-file-size: ${VAULT_MAX_MULTIPART_FILE_SIZE:6MB}
+      max-request-size: ${VAULT_MAX_MULTIPART_REQUEST_SIZE:7MB}
 
 samanvay:
+  vault:
+    storage-provider: ${VAULT_STORAGE_PROVIDER:LOCAL_PRIVATE}
+    storage-dir: ${VAULT_STORAGE_DIR:${user.home}/.samanvay/vault-storage}
+    max-file-size-bytes: ${VAULT_MAX_FILE_SIZE_BYTES:5242880}
+    max-documents-per-application: ${VAULT_MAX_DOCS_PER_APP:12}
+    max-pdf-pages: ${VAULT_MAX_PDF_PAGES:50}
+    max-image-dimension: ${VAULT_MAX_IMAGE_DIMENSION:8192}
+    retention-days: ${VAULT_RETENTION_DAYS:365}
+    scanner-mode: ${VAULT_SCANNER_MODE:LOCAL_DEV_EICAR}
+    clamav-host: ${VAULT_CLAMAV_HOST:127.0.0.1}
+    clamav-port: ${VAULT_CLAMAV_PORT:3310}
+    clamav-timeout-ms: ${VAULT_CLAMAV_TIMEOUT_MS:5000}
   gov-connector-url: ${GOV_CONNECTOR_URL:http://127.0.0.1:8082}
   rag-service-url: ${RAG_SERVICE_URL:http://127.0.0.1:8084}
   db:

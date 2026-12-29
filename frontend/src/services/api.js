@@ -352,6 +352,56 @@ export async function getWorkflowApplications(workflowId) {
   return handle(await apiFetch(`${BASE}/workflows/${encodeURIComponent(workflowId)}/applications`));
 }
 
+// ---- Phase 7.2: Secure Document Vault (Citizen) ----
+export async function getApplicationDocumentRequirements(applicationId) {
+  return handle(await apiFetch(`${BASE}/applications/${encodeURIComponent(applicationId)}/documents/requirements`));
+}
+
+export async function getApplicationDocuments(applicationId) {
+  return handle(await apiFetch(`${BASE}/applications/${encodeURIComponent(applicationId)}/documents`));
+}
+
+export async function uploadApplicationDocument(applicationId, file, requirementCode, documentType = "") {
+  const form = new FormData();
+  form.append("file", file);
+  if (requirementCode) form.append("requirementCode", requirementCode);
+  if (documentType) form.append("documentType", documentType);
+  return handle(await apiFetch(`${BASE}/applications/${encodeURIComponent(applicationId)}/documents`, {
+    method: "POST",
+    body: form,
+  }));
+}
+
+export async function replaceApplicationDocument(documentId, applicationId, file) {
+  const form = new FormData();
+  form.append("file", file);
+  if (applicationId) form.append("applicationId", applicationId);
+  return handle(await apiFetch(`${BASE}/documents/${encodeURIComponent(documentId)}/replace`, {
+    method: "POST",
+    body: form,
+  }));
+}
+
+export async function deleteApplicationDocument(documentId, applicationId) {
+  const qs = applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : "";
+  return handle(await apiFetch(`${BASE}/documents/${encodeURIComponent(documentId)}${qs}`, {
+    method: "DELETE",
+  }));
+}
+
+export async function fetchCitizenDocumentBlob(documentId, download = false) {
+  const r = await apiFetch(`${BASE}/documents/${encodeURIComponent(documentId)}/content?download=${download ? "true" : "false"}`);
+  if (!r.ok) {
+    let msg = `Unable to fetch document (HTTP ${r.status})`;
+    try {
+      const data = await r.json();
+      msg = data?.error?.message || msg;
+    } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+  return r.blob();
+}
+
 export async function createServiceRequest(payload) {
   return handle(await apiFetch(`${BASE}/requests`, {
     method: "POST",

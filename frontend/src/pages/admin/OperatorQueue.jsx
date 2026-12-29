@@ -9,6 +9,10 @@ import {
   operatorRequestInfo,
   operatorApproveApplication,
   operatorRejectApplication,
+  getOperatorApplicationDocuments,
+  operatorVerifyDocument,
+  operatorRejectDocument,
+  fetchOperatorDocumentBlob,
 } from "../../services/adminApi"
 import {
   ClipboardList,
@@ -46,6 +50,10 @@ export default function OperatorQueue() {
 
   const [selected, setSelected] = useState(null)
   const [history, setHistory] = useState([])
+  const [appDocs, setAppDocs] = useState([])
+  const [docBusyId, setDocBusyId] = useState(null)
+  const [docRejectReason, setDocRejectReason] = useState("")
+  const [docInternalNote, setDocInternalNote] = useState("")
   const [actionText, setActionText] = useState("")
   const [extRef, setExtRef] = useState("")
   const [internalNote, setInternalNote] = useState("")
@@ -79,12 +87,18 @@ export default function OperatorQueue() {
     setError(null)
     setStatusMsg(null)
     try {
-      const res = await getOperatorApplicationDetail(appId)
+      const [res, docRes] = await Promise.all([
+        getOperatorApplicationDetail(appId),
+        getOperatorApplicationDocuments(appId).catch(() => ({ documents: [] })),
+      ])
       setSelected(res.application)
       setHistory(Array.isArray(res.history) ? res.history : [])
+      setAppDocs(Array.isArray(docRes?.documents) ? docRes.documents : [])
       setExtRef(res.application?.externalPortalReference || "")
       setActionText("")
       setInternalNote("")
+      setDocRejectReason("")
+      setDocInternalNote("")
     } catch (err) {
       setError(err.message || "Unable to load application details.")
     }
@@ -360,6 +374,119 @@ export default function OperatorQueue() {
                   </div>
                 </div>
               )}
+
+              {/* Phase 7.2: Operator Document Verification */}
+              <div className="pt-3 border-t border-slate-100 dark:border-night-border space-y-2.5">
+                <div className="text-xs font-bold uppercase tracking-wide text-slate-500">Attached Documents (Manual Verification)</div>
+                {appDocs.length === 0 ? (
+                  <div className="text-xs text-slate-400">No documents uploaded for this application yet.</div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        value={docRejectReason}
+                        onChange={(e) => setDocRejectReason(e.target.value)}
+                        placeholder="Citizen-visible rejection reason"
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-elevated text-xs dark:text-white"
+                      />
+                      <input
+                        value={docInternalNote}
+                        onChange={(e) => setDocInternalNote(e.target.value)}
+                        placeholder="Internal note (hidden from citizen)"
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-elevated text-xs dark:text-white"
+                      />
+                    </div>
+                    {appDocs.filter((d) => d.associationStatus === "ACTIVE").map((doc) => {
+                      const canVerify = doc.scanStatus === "CLEAN" && !isTerminal
+                      return (
+                        <div key={doc.id} className="p-2.5 rounded-xl bg-slate-50 dark:bg-night-elevated border border-slate-200/70 dark:border-night-border space-y-2 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                {doc.requirementCode} · {doc.originalFilename}
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-500">
+                                {doc.documentReference} · Scan: {doc.scanStatus}
+                              </div>
+                            </div>
+                            <Badge tone={doc.verificationStatus === "VERIFIED" ? "success" : doc.verificationStatus === "REJECTED" ? "error" : "warning"}>
+                              {doc.verificationStatus}
+                            </Badge>
+                          </div>
+                          {doc.internalRemarks && (
+                            <div className="text-[10px] text-violet-600 dark:text-violet-400 italic">Internal: {doc.internalRemarks}</div>
+                          )}
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={async () => {
+                                try {
+                                  const blob = await fetchOperatorDocumentBlob(doc.id, selected.id, false)
+                                  const url = URL.createObjectURL(blob)
+                                  window.open(url, "_blank", "noopener,noreferrer")
+                                  setTimeout(() => URL.revokeObjectURL(url), 60000)
+                                } catch (err) {
+                                  setError(err.message || "Unable to preview document.")
+                                }
+                              }}
+                            >
+                              Preview
+                            </Button>
+                            <Button
+                              size="sm"
+                              disabled={!canVerify || docBusyId === doc.id}
+                              onClick={async () => {
+                                setDocBusyId(doc.id)
+                                setError(null)
+                                try {
+                                  await operatorVerifyDocument(doc.id, {
+                                    applicationId: selected.id,
+                                    internalRemarks: docInternalNote,
+                                  })
+                                  setStatusMsg(`Document ${doc.documentReference} marked VERIFIED.`)
+                                  await openDetail(selected.id)
+                                } catch (err) {
+                                  setError(err.message || "Document verification failed.")
+                                } finally {
+                                  setDocBusyId(null)
+                                }
+                              }}
+                            >
+                              Verify Doc
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="text-rose-600 dark:text-rose-400"
+                              disabled={isTerminal || !docRejectReason.trim() || docBusyId === doc.id}
+                              onClick={async () => {
+                                setDocBusyId(doc.id)
+                                setError(null)
+                                try {
+                                  await operatorRejectDocument(doc.id, {
+                                    applicationId: selected.id,
+                                    reason: docRejectReason,
+                                    internalRemarks: docInternalNote,
+                                  })
+                                  setStatusMsg(`Document ${doc.documentReference} marked REJECTED.`)
+                                  await openDetail(selected.id)
+                                } catch (err) {
+                                  setError(err.message || "Document rejection failed.")
+                                } finally {
+                                  setDocBusyId(null)
+                                }
+                              }}
+                            >
+                              Reject Doc
+                            </Button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
 
               {/* Immutable history */}
               <div className="pt-3 border-t border-slate-100 dark:border-night-border space-y-2">

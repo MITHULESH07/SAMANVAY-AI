@@ -24,6 +24,7 @@ import {
 import { getCitizenProfile, formatDobForDisplay } from "../utils/citizenProfile"
 import Button from "../components/ui/Button"
 import Badge from "../components/ui/Badge"
+import ApplicationDocumentsCard from "../components/ApplicationDocumentsCard"
 import { CardSkeleton } from "../components/ui/Skeleton"
 import EmptyState from "../components/ui/EmptyState"
 import ErrorBanner from "../components/ui/ErrorBanner"
@@ -357,6 +358,8 @@ export default function Applications() {
             <ProgressBar value={progress} />
           </div>
         </div>
+
+        <ApplicationDocumentsCard applicationId={app.id} applicationStatus={status} />
 
         {/* Timeline & Summary */}
         <div className="grid md:grid-cols-12 gap-5">

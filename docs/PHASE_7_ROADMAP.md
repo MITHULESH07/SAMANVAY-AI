@@ -16,7 +16,7 @@
 
 ### Partially Implemented / Planned Workflows
 1. **Citizen `ADDITIONAL_INFO_REQUIRED` UI & Notification Loop (Implemented & Tested — 7.1):** `V4__notifications.sql`, transactional notification inserts, `GET /api/notifications`, `POST /api/notifications/{id}/read`, `NotificationBell.jsx` (30s polling), and `Applications.jsx` inline response form are *implemented and verified* (see `docs/PHASE_7_1_IMPLEMENTATION_REPORT.md`).
-2. **Secure Document Vault & Application Attachment UI (Partially Implemented — 7.2):** `document_metadata` / `application_documents` tables and metadata APIs exist, but private binary storage, signature/malware scanning, authorized streaming downloads, reuse UI, and operator preview are *not yet implemented*.
+2. **Secure Document Vault & Application Attachment UI (Implemented & Tested — 7.2):** `V6__secure_document_vault.sql`, `DocumentStorageProvider` (`LOCAL_PRIVATE` tested; `S3_COMPATIBLE_SSE_KMS` contract deployment-dependent), `MalwareScannerProvider` (`LOCAL_DEV_EICAR` tested; `CLAMAV` deployment-dependent), `FileContentValidator`, `DocumentVaultService`, `DocumentVaultController`, `ApplicationDocumentsCard.jsx`, and `OperatorQueue.jsx` manual doc verification are *implemented and verified* (see `docs/PHASE_7_2_IMPLEMENTATION_REPORT.md`).
 3. **AI Workspace → Structured Application Bridge (Implemented & Tested — 7.3):** `V5__workflow_bridge_idempotency.sql`, `TrustedServiceCatalog`, `WorkflowBridgeService`, `WorkflowBridgeController`, `WorkflowConfirmCard.jsx`, and `Phase73WorkflowBridgePostgresIntegrationTests` are *implemented and verified* (see `docs/PHASE_7_3_IMPLEMENTATION_REPORT.md`).
 4. **Admin Reassignment Modal & SLA Analytics (Partially Implemented — 7.4):** Backend `POST /api/admin/applications/{id}/reassign` is *implemented* and audited; the reassignment modal and live SQL-backed SLA analytics are *not yet implemented*.
 5. **Scoped Real-Time SSE for Queues & Applications (Planned — 7.5):** Workspace orchestration SSE exists; scoped application/operator event streams without URL-embedded tokens are *not yet implemented*.
@@ -61,8 +61,8 @@
 
 ---
 
-### 7.2 Secure Document Vault & Operator Document Review
-- **Status:** Partially implemented (metadata schema & APIs exist; binary storage, scanning, streaming, and UI are *planned*).
+### 7.2 Secure Document Vault & Operator Document Review (**Implemented & Tested**)
+- **Status:** Implemented & locally verified (4/4 Phase 7.2 PostgreSQL/storage/unit tests, 21/21 combined suite, live Gateway security checks, + Browser E2E PASS). Production `S3_COMPATIBLE_SSE_KMS` and `CLAMAV` daemon require deployment infrastructure/credentials. See [PHASE_7_2_IMPLEMENTATION_REPORT.md](PHASE_7_2_IMPLEMENTATION_REPORT.md).
 - **Problem:** Citizens cannot upload once and reuse a single proof across Aadhaar, PAN, and Voter ID in the UI, and operators cannot securely inspect attached proofs in `/admin/queue`.
 - **Roles:** Citizen, Operator (assigned service + attached application only), Admin.
 - **Storage Architecture (`document-service` + `orchestrator-service`):**

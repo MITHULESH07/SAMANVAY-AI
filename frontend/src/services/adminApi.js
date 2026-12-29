@@ -206,3 +206,41 @@ export async function operatorRejectApplication(applicationId, payload = {}) {
     body: JSON.stringify(payload),
   }, API_ROOT);
 }
+
+// ---- Phase 7.2: Secure Document Vault (Operator) ----
+export async function getOperatorApplicationDocuments(applicationId) {
+  return adminFetch(`/operator/applications/${encodeURIComponent(applicationId)}/documents`, {}, API_ROOT);
+}
+
+export async function operatorVerifyDocument(documentId, payload = {}) {
+  return adminFetch(`/operator/documents/${encodeURIComponent(documentId)}/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}
+
+export async function operatorRejectDocument(documentId, payload = {}) {
+  return adminFetch(`/operator/documents/${encodeURIComponent(documentId)}/reject`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, API_ROOT);
+}
+
+export async function fetchOperatorDocumentBlob(documentId, applicationId, download = false) {
+  const qs = new URLSearchParams({
+    applicationId: applicationId || "",
+    download: download ? "true" : "false",
+  }).toString();
+  const r = await apiFetch(`${API_ROOT}/operator/documents/${encodeURIComponent(documentId)}/content?${qs}`);
+  if (!r.ok) {
+    let msg = `Unable to fetch document (HTTP ${r.status})`;
+    try {
+      const data = await r.json();
+      msg = data?.error?.message || msg;
+    } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+  return r.blob();
+}

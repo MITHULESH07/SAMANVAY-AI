@@ -57,23 +57,28 @@ jobs:
             -f backend-spring/orchestrator-service/src/main/resources/db/migration/V2__domain_data_architecture.sql \
             -f backend-spring/orchestrator-service/src/main/resources/db/migration/V3__operator_assignments_and_address_primary.sql \
             -f backend-spring/orchestrator-service/src/main/resources/db/migration/V4__notifications.sql \
-            -f backend-spring/orchestrator-service/src/main/resources/db/migration/V5__workflow_bridge_idempotency.sql
+            -f backend-spring/orchestrator-service/src/main/resources/db/migration/V5__workflow_bridge_idempotency.sql \
+            -f backend-spring/orchestrator-service/src/main/resources/db/migration/V6__secure_document_vault.sql
 
       - name: Run PostgreSQL integration tests (fail if skipped)
         working-directory: backend-spring
         run: |
           mvn -B -pl orchestrator-service -am test \
-            "-Dtest=OperatorCycle5PostgresIntegrationTests,Phase71NotificationsPostgresIntegrationTests,Phase73WorkflowBridgePostgresIntegrationTests" \
+            "-Dtest=OperatorCycle5PostgresIntegrationTests,Phase71NotificationsPostgresIntegrationTests,Phase72DocumentVaultPostgresIntegrationTests,Phase73WorkflowBridgePostgresIntegrationTests" \
             "-Dsurefire.failIfNoSpecifiedTests=false"
 
       - name: Assert integration tests were not skipped
         run: |
-          for CLS in OperatorCycle5PostgresIntegrationTests Phase71NotificationsPostgresIntegrationTests Phase73WorkflowBridgePostgresIntegrationTests; do
-            REPORT="backend-spring/orchestrator-service/target/surefire-reports/TEST-ai.samanvay.orchestrator.domain.${CLS}.xml"
+          for ITEM in \
+            "ai.samanvay.orchestrator.domain.OperatorCycle5PostgresIntegrationTests" \
+            "ai.samanvay.orchestrator.domain.Phase71NotificationsPostgresIntegrationTests" \
+            "ai.samanvay.orchestrator.vault.Phase72DocumentVaultPostgresIntegrationTests" \
+            "ai.samanvay.orchestrator.domain.Phase73WorkflowBridgePostgresIntegrationTests"; do
+            REPORT="backend-spring/orchestrator-service/target/surefire-reports/TEST-${ITEM}.xml"
             test -f "$REPORT"
             SKIPPED=$(grep -o 'skipped="[0-9]*"' "$REPORT" | head -n1 | tr -dc '0-9')
             TESTS=$(grep -o 'tests="[0-9]*"' "$REPORT" | head -n1 | tr -dc '0-9')
-            echo "${CLS}: Tests=$TESTS Skipped=$SKIPPED"
+            echo "${ITEM}: Tests=$TESTS Skipped=$SKIPPED"
             test "${TESTS:-0}" -gt 0
             test "${SKIPPED:-1}" -eq 0
           done

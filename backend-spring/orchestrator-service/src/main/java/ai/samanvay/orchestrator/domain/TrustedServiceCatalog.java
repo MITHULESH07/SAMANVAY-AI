@@ -1,5 +1,6 @@
 package ai.samanvay.orchestrator.domain;
 
+import ai.samanvay.common.domain.VaultDtos.DocumentRequirementDto;
 import ai.samanvay.common.domain.WorkflowBridgeDtos.ProposedServiceDto;
 import org.springframework.stereotype.Component;
 
@@ -174,5 +175,70 @@ public class TrustedServiceCatalog {
         if (q.contains("mobile") || q.contains("email")) return "MOBILE_EMAIL_UPDATE";
         if (q.contains("name") || q.contains("dob") || q.contains("correct")) return "DETAIL_CORRECTION";
         return "ADDRESS_UPDATE";
+    }
+
+    /**
+     * Authoritative backend document requirements for a service + operation type.
+     * Used by Phase 7.2 Secure Document Vault so citizens and operators share a single source of truth.
+     * Requirements marked as configurable reminders should be confirmed by an administrator for legal changes.
+     */
+    public List<DocumentRequirementDto> getDocumentRequirements(String serviceCode, String operationType, long maxFileSizeBytes) {
+        String svc = serviceCode == null ? "" : serviceCode.trim().toUpperCase();
+        String op = operationType == null ? "ADDRESS_UPDATE" : operationType.trim().toUpperCase();
+        List<String> allowed = List.of("application/pdf", "image/jpeg", "image/png");
+        String source = "BACKEND_SERVICE_CATALOG";
+
+        return switch (svc) {
+            case "AADHAAR" -> switch (op) {
+                case "MOBILE_EMAIL_UPDATE" -> List.of();
+                case "NEW_APPLICATION" -> List.of(
+                        new DocumentRequirementDto("IDENTITY_PROOF", "Proof of Identity", "Valid identity proof (Passport / PAN / Voter ID).", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("ADDRESS_PROOF", "Proof of Address", "Passport / Voter ID / Bank Statement / Utility Bill (<= 3 months).", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("DATE_OF_BIRTH_PROOF", "Proof of Date of Birth", "Birth certificate / Passport / SSLC certificate.", true, allowed, maxFileSizeBytes, source)
+                );
+                case "DETAIL_CORRECTION" -> List.of(
+                        new DocumentRequirementDto("IDENTITY_PROOF", "Proof of Identity", "Government photo ID matching the correction.", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("SUPPORTING_DOCUMENT", "Supporting Correction Document", "Gazette notification / official certificate for name or DOB change.", true, allowed, maxFileSizeBytes, source)
+                );
+                default -> List.of(
+                        new DocumentRequirementDto("ADDRESS_PROOF", "Proof of Address", "Passport / Voter ID / Bank Statement / Utility Bill (<= 3 months).", true, allowed, maxFileSizeBytes, source)
+                );
+            };
+            case "PAN" -> switch (op) {
+                case "NEW_APPLICATION" -> List.of(
+                        new DocumentRequirementDto("IDENTITY_PROOF", "Proof of Identity", "Aadhaar / Passport / Voter ID.", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("ADDRESS_PROOF", "Proof of Address", "Utility Bill (<= 3 months) / Bank Statement / Aadhaar.", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("DATE_OF_BIRTH_PROOF", "Proof of Date of Birth", "Birth certificate / Passport / SSLC certificate.", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("PAN_SUPPORTING_DOCUMENT", "Passport-size Photograph", "Clear recent photograph (JPEG/PNG).", true, allowed, maxFileSizeBytes, source)
+                );
+                case "DETAIL_CORRECTION" -> List.of(
+                        new DocumentRequirementDto("PAN_SUPPORTING_DOCUMENT", "Existing PAN Copy / Reference", "Copy of current PAN card or acknowledgement.", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("IDENTITY_PROOF", "Supporting Identity Proof", "Document verifying the corrected field.", true, allowed, maxFileSizeBytes, source)
+                );
+                default -> List.of(
+                        new DocumentRequirementDto("IDENTITY_PROOF", "Proof of Identity", "Aadhaar / Passport / Voter ID.", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("ADDRESS_PROOF", "Proof of Address", "Utility Bill (<= 3 months) / Bank Statement.", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("PAN_SUPPORTING_DOCUMENT", "PAN Supporting Document", "Existing PAN copy or acknowledgement (optional for address update).", false, allowed, maxFileSizeBytes, source)
+                );
+            };
+            case "VOTER_ID" -> switch (op) {
+                case "NEW_APPLICATION" -> List.of(
+                        new DocumentRequirementDto("DATE_OF_BIRTH_PROOF", "Proof of Age (18+)", "Birth certificate / Passport / Class 10 certificate.", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("ADDRESS_PROOF", "Proof of Ordinary Residence", "Aadhaar / Passport / Utility Bill / Rent Agreement.", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("SUPPORTING_DOCUMENT", "Passport-size Photograph (Form 6)", "Recent color photograph (JPEG/PNG).", true, allowed, maxFileSizeBytes, source)
+                );
+                case "DETAIL_CORRECTION" -> List.of(
+                        new DocumentRequirementDto("IDENTITY_PROOF", "Existing EPIC Reference", "Copy of existing Voter ID / EPIC card.", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("SUPPORTING_DOCUMENT", "Supporting Correction Document", "Official proof for requested correction.", true, allowed, maxFileSizeBytes, source)
+                );
+                default -> List.of(
+                        new DocumentRequirementDto("ADDRESS_PROOF", "Proof of Residence", "Aadhaar / Passport / Utility Bill / Rent Agreement.", true, allowed, maxFileSizeBytes, source),
+                        new DocumentRequirementDto("SUPPORTING_DOCUMENT", "Existing EPIC Reference (Form 8)", "Copy of current EPIC card (optional if reference known).", false, allowed, maxFileSizeBytes, source)
+                );
+            };
+            default -> List.of(
+                    new DocumentRequirementDto("SUPPORTING_DOCUMENT", "Supporting Document", "General supporting proof.", false, allowed, maxFileSizeBytes, source)
+            );
+        };
     }
 }

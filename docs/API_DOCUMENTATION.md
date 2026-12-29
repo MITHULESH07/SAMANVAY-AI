@@ -76,3 +76,23 @@ All endpoints are strictly `CITIZEN`-only. Citizen identity is derived exclusive
 | `PUT` | `/api/workflows/{workflowId}/selection` | `CITIZEN` (owner-scoped) | Validates and persists selected service subset / permitted request data prior to confirmation. Rejects unknown, unsupported, or duplicate services (`400`) and already-confirmed workflows (`409`). |
 | `POST` | `/api/workflows/{workflowId}/confirm` | `CITIZEN` (owner-scoped) | Atomically creates 1 parent `service_requests` + N `service_operations` + N **`DRAFT`** `application_records` + N `consent_records` + initial history, execution events, and audit logs inside a single PostgreSQL transaction. Requires explicit `consentGranted: true` per selected service and a stable `idempotencyKey`. Replays identical confirmed payloads (`replayed: true`); rejects key reuse with a different payload (`409 IDEMPOTENCY_KEY_CONFLICT`) or duplicate confirmation (`409 WORKFLOW_ALREADY_CONFIRMED`). |
 | `GET` | `/api/workflows/{workflowId}/applications` | `CITIZEN` (owner-scoped) | Returns the structured creation result (`serviceRequestId`, `requestReference`, `overallStatus`, and independent `DRAFT` applications) for a confirmed workflow owned by the caller. |
+
+## 8. Secure Document Vault (Phase 7.2)
+
+### Citizen Endpoints (JWT-derived ownership; zero `storageKey`/`internalRemarks`/`scanDetail` leakage)
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/applications/{applicationId}/documents/requirements` | Owner / Assigned `OPERATOR` / `ADMIN` | Returns backend-defined document requirements from `TrustedServiceCatalog`. |
+| `GET` | `/api/applications/{applicationId}/documents` | Owning `CITIZEN` | Lists active and historical (`REPLACED`/`DETACHED`) documents for the application. |
+| `POST` | `/api/applications/{applicationId}/documents` | Owning `CITIZEN` | Multipart upload (`file`, `requirementCode`, optional `documentType`). Validates magic bytes (PDF/JPEG/PNG), structure, size (`<= 5 MB`), active content, and malware scan (fail-closed). Always starts `UNVERIFIED`. |
+| `GET` | `/api/documents/{documentId}/content?download=false` | Owning `CITIZEN` | Authenticated streaming download/preview with `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store, max-age=0`, and safe `Content-Disposition`. |
+| `POST` | `/api/documents/{documentId}/replace` | Owning `CITIZEN` | Uploads replacement document while preserving old document metadata and history (`REPLACED`). |
+| `DELETE` | `/api/documents/{documentId}?applicationId=` | Owning `CITIZEN` | Detaches from `DRAFT` application; soft-deletes metadata only when zero other `ACTIVE` associations remain (`409 RETENTION_HOLD` for non-`DRAFT` apps). |
+
+### Operator Endpoints (active assignment + permission + claim ownership enforced)
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/operator/applications/{applicationId}/documents` | Assigned `OPERATOR` (`VIEW_APPLICATIONS`) / `ADMIN` | Lists attached documents including `scanStatus`, `scanDetail`, and `internalRemarks`. |
+| `GET` | `/api/operator/documents/{documentId}/content?applicationId=&download=false` | Assigned `OPERATOR` (`VIEW_APPLICATIONS`) / `ADMIN` | Authenticated streaming preview/download strictly scoped to an active association on an assigned service. |
+| `POST` | `/api/operator/documents/{documentId}/verify` | Assigned `OPERATOR` (`VERIFY_DOCUMENTS`) / `ADMIN` | Marks a `CLEAN` document `VERIFIED` (`409 DOCUMENT_QUARANTINED` if not `CLEAN`). Never auto-approves the parent application. |
+| `POST` | `/api/operator/documents/{documentId}/reject` | Assigned `OPERATOR` (`VERIFY_DOCUMENTS`) / `ADMIN` | Marks document `REJECTED` with required citizen-visible `reason` and separate operator-only `internalRemarks`. |
