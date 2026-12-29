@@ -65,3 +65,14 @@ All protected routes are accessed via the API Gateway (`http://localhost:3001`) 
 |--------|------|------|-------------|
 | `GET` | `/api/notifications?page=0&size=20&unreadOnly=false` | `CITIZEN` (owner-scoped) | Paginated notifications (`created_at DESC, id DESC`, max `size=50`) + `unreadCount`. Operators without `CITIZEN` role receive `403`. |
 | `POST` | `/api/notifications/{id}/read` | `CITIZEN` (owner-scoped) | Idempotently sets `read_at = COALESCE(read_at, NOW())`. Returns `404` for nonexistent or cross-citizen IDs. |
+
+## 7. AI Workspace to Structured Application Bridge (Phase 7.3)
+
+All endpoints are strictly `CITIZEN`-only. Citizen identity is derived exclusively from the verified JWT principal (`401` if unauthenticated, `403` for non-citizen roles or cross-citizen workflow access).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/workflows/{workflowId}/review` | `CITIZEN` (owner-scoped) | Loads the citizen's `workflow_states` plan, maps AI-proposed services through `TrustedServiceCatalog`, and returns backend-validated operations, required documents, eligibility notes, warnings, consent purposes, and any existing confirmation summary. |
+| `PUT` | `/api/workflows/{workflowId}/selection` | `CITIZEN` (owner-scoped) | Validates and persists selected service subset / permitted request data prior to confirmation. Rejects unknown, unsupported, or duplicate services (`400`) and already-confirmed workflows (`409`). |
+| `POST` | `/api/workflows/{workflowId}/confirm` | `CITIZEN` (owner-scoped) | Atomically creates 1 parent `service_requests` + N `service_operations` + N **`DRAFT`** `application_records` + N `consent_records` + initial history, execution events, and audit logs inside a single PostgreSQL transaction. Requires explicit `consentGranted: true` per selected service and a stable `idempotencyKey`. Replays identical confirmed payloads (`replayed: true`); rejects key reuse with a different payload (`409 IDEMPOTENCY_KEY_CONFLICT`) or duplicate confirmation (`409 WORKFLOW_ALREADY_CONFIRMED`). |
+| `GET` | `/api/workflows/{workflowId}/applications` | `CITIZEN` (owner-scoped) | Returns the structured creation result (`serviceRequestId`, `requestReference`, `overallStatus`, and independent `DRAFT` applications) for a confirmed workflow owned by the caller. |

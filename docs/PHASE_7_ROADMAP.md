@@ -17,7 +17,7 @@
 ### Partially Implemented / Planned Workflows
 1. **Citizen `ADDITIONAL_INFO_REQUIRED` UI & Notification Loop (Implemented & Tested — 7.1):** `V4__notifications.sql`, transactional notification inserts, `GET /api/notifications`, `POST /api/notifications/{id}/read`, `NotificationBell.jsx` (30s polling), and `Applications.jsx` inline response form are *implemented and verified* (see `docs/PHASE_7_1_IMPLEMENTATION_REPORT.md`).
 2. **Secure Document Vault & Application Attachment UI (Partially Implemented — 7.2):** `document_metadata` / `application_documents` tables and metadata APIs exist, but private binary storage, signature/malware scanning, authorized streaming downloads, reuse UI, and operator preview are *not yet implemented*.
-3. **AI Workspace → Structured Application Bridge (Planned — 7.3):** `/citizen/workspace` produces `workflow_states` plans; converting citizen-confirmed plans into normalized `service_requests` + `DRAFT` `application_records` is *not yet implemented*.
+3. **AI Workspace → Structured Application Bridge (Implemented & Tested — 7.3):** `V5__workflow_bridge_idempotency.sql`, `TrustedServiceCatalog`, `WorkflowBridgeService`, `WorkflowBridgeController`, `WorkflowConfirmCard.jsx`, and `Phase73WorkflowBridgePostgresIntegrationTests` are *implemented and verified* (see `docs/PHASE_7_3_IMPLEMENTATION_REPORT.md`).
 4. **Admin Reassignment Modal & SLA Analytics (Partially Implemented — 7.4):** Backend `POST /api/admin/applications/{id}/reassign` is *implemented* and audited; the reassignment modal and live SQL-backed SLA analytics are *not yet implemented*.
 5. **Scoped Real-Time SSE for Queues & Applications (Planned — 7.5):** Workspace orchestration SSE exists; scoped application/operator event streams without URL-embedded tokens are *not yet implemented*.
 
@@ -102,8 +102,8 @@
 
 ---
 
-### 7.3 AI Workspace to Structured Application Bridge
-- **Status:** Planned (not yet implemented or tested).
+### 7.3 AI Workspace to Structured Application Bridge (**Implemented & Tested**)
+- **Status:** Implemented & verified (4/4 Phase 7.3 PostgreSQL integration tests, 17/17 total suite + 10/10 Browser E2E PASS). See [PHASE_7_3_IMPLEMENTATION_REPORT.md](PHASE_7_3_IMPLEMENTATION_REPORT.md).
 - **Problem:** Natural-language multi-service queries in `/citizen/workspace` create `workflow_states` plans, but do not yet convert citizen-confirmed plans into normalized `service_requests` + independent `DRAFT` `application_records`.
 - **Roles:** Citizen.
 - **Backend Trust Boundaries (`orchestrator-service`):**

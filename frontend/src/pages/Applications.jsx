@@ -69,13 +69,21 @@ function toneOfStatus(s) {
   return "info"
 }
 
+function isNotYetSubmitted(app) {
+  const s = String(app?.applicationStatus || app?.status || "").toUpperCase()
+  return s === "DRAFT" || s === "READY_FOR_SUBMISSION"
+}
+
 function currentStageLabel(app) {
-  if (Array.isArray(app?.timeline)) {
+  if (Array.isArray(app?.timeline) && app.timeline.length > 0) {
     const cur = app.timeline.find((s) => s.status === "CURRENT")
     if (cur) return cur.label
     if (app.timeline.every((s) => s.status === "COMPLETED")) return "Completed"
   }
-  return app?.statusDetail || app?.status || "Submitted"
+  const raw = String(app?.applicationStatus || app?.status || "").toUpperCase()
+  if (raw === "DRAFT") return "Draft (Not Submitted)"
+  if (raw === "READY_FOR_SUBMISSION") return "Ready for Submission"
+  return app?.statusDetail || app?.applicationStatus || app?.status || "Draft"
 }
 
 function ProgressBar({ value }) {
@@ -332,7 +340,7 @@ export default function Applications() {
 
           <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
             {[
-              ["Submitted", formatDate(submittedOn)],
+              [isNotYetSubmitted(app) ? "Created" : "Submitted", formatDate(submittedOn)],
               ["Applicant", applicant?.name || profile?.name || "—"],
               ["Department", department],
               ["Current Stage", currentStageLabel(app)],
@@ -638,7 +646,7 @@ export default function Applications() {
                   <Badge tone={toneOfStatus(status)} dot>{status}</Badge>
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 mt-3">
-                  Submitted {formatDate(a.submittedAt || a.createdAt)} • {a.dept || a.department || a.serviceCode || "Government Dept"}
+                  {isNotYetSubmitted(a) ? "Created" : "Submitted"} {formatDate(a.submittedAt || a.createdAt)} • {a.dept || a.department || a.serviceCode || "Government Dept"}
                 </div>
                 <div className="mt-4">
                   <ProgressBar value={progress} />

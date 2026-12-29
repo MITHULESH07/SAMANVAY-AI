@@ -21,6 +21,7 @@ import {
   ExternalLink,
 } from "lucide-react"
 import DocumentUploadSection from "../components/DocumentUploadSection"
+import WorkflowConfirmCard from "../components/WorkflowConfirmCard"
 import {
   getCitizenProfile,
   toCitizenPayload,
@@ -725,6 +726,9 @@ export default function Workspace() {
                   )}
                 </div>
               )}
+
+              {/* Phase 7.3: Backend-Validated Plan Review & Draft Application Creation */}
+              <WorkflowConfirmCard workflowId={data?.requestId || reviewRequestId} />
 
               {/* Document Upload & Verification */}
               <DocumentUploadSection requestId={data?.requestId} />

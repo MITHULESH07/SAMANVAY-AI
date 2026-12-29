@@ -327,6 +327,31 @@ export async function markNotificationRead(notificationId, signal) {
   }));
 }
 
+// ---- Phase 7.3: AI Workspace to Structured Application Bridge ----
+export async function getWorkflowReview(workflowId) {
+  return handle(await apiFetch(`${BASE}/workflows/${encodeURIComponent(workflowId)}/review`));
+}
+
+export async function updateWorkflowSelection(workflowId, selectedServices) {
+  return handle(await apiFetch(`${BASE}/workflows/${encodeURIComponent(workflowId)}/selection`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ selectedServices }),
+  }));
+}
+
+export async function confirmWorkflowPlan(workflowId, payload) {
+  return handle(await apiFetch(`${BASE}/workflows/${encodeURIComponent(workflowId)}/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }));
+}
+
+export async function getWorkflowApplications(workflowId) {
+  return handle(await apiFetch(`${BASE}/workflows/${encodeURIComponent(workflowId)}/applications`));
+}
+
 export async function createServiceRequest(payload) {
   return handle(await apiFetch(`${BASE}/requests`, {
     method: "POST",
