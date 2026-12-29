@@ -70,7 +70,13 @@ Phase 7.4 extends the existing architecture without duplicating authorization or
 
 ---
 
-## 6. Exact Test & Build Results
+## 6. Final Analytics Correction (Post-`5c776f3`)
+
+1. **Stage-Specific SLA Integration:** Added `StageSlaBreakdownDto` (`stage`, `enteredCount`, `notEnteredCount`, `inactivePolicyCount`, `withinSlaCount`, `atRiskCount`, `overdueCount`) and `stageBreakdown` to `SlaAnalyticsResponse` for `SUBMITTED`, `UNDER_VERIFICATION`, and `ADDITIONAL_INFO_REQUIRED`, rendered in `SlaAnalyticsPanel.jsx`.
+2. **Operator Workload Sorting Fix:** Fixed the double-`.reversed()` comparator bug in `SlaAnalyticsService.sortOperatorWorkload()` to sort deterministically by `overdue DESC → active DESC → operatorName ASC → operatorId ASC`.
+3. **Bounded Retrieval:** Added `LIMIT 10000` cap to `loadApplicationSnapshots()` alongside chunked `ANY(?)` history lookup (500 IDs/chunk).
+
+## 7. Exact Test & Build Results
 
 ### PostgreSQL Integration & Unit Tests (`REQUIRE_POSTGRES_IT=true` on `127.0.0.1:5439/samanvay_qa`)
 | Suite | Tests | Failures | Errors | Skipped |
@@ -79,13 +85,13 @@ Phase 7.4 extends the existing architecture without duplicating authorization or
 | `Phase71NotificationsPostgresIntegrationTests` | 3 | 0 | 0 | 0 |
 | `Phase72DocumentVaultPostgresIntegrationTests` | 9 | 0 | 0 | 0 |
 | `Phase73WorkflowBridgePostgresIntegrationTests` | 4 | 0 | 0 | 0 |
-| `Phase74ReassignmentAndSlaTests` | 4 | 0 | 0 | 0 |
-| **Total** | **30** | **0** | **0** | **0** |
+| `Phase74ReassignmentAndSlaTests` | 5 | 0 | 0 | 0 |
+| **Total** | **31** | **0** | **0** | **0** |
 
-**Result:** `BUILD SUCCESS` (`55.069 s`, `EXIT 0`).
+**Result:** `BUILD SUCCESS` (`01:54 min`, `EXIT 0`).
 
 ### Frontend Production Build
-- `npm run build` (`vite build`): **EXIT 0** (`1,929` modules, `3.18s`).
+- `npm run build` (`vite build`): **EXIT 0** (`1,929` modules, `7.48s`).
 
 ---
 

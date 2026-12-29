@@ -447,11 +447,19 @@ public class SlaAnalyticsService {
         int safeSize = Math.min(50, Math.max(1, size));
         Instant now = Instant.now(clock);
 
+        List<SlaPolicyDto> allPolicies = listPolicies();
         Map<String, SlaPolicyDto> totalPolicies = new HashMap<>();
-        for (SlaPolicyDto p : listPolicies()) {
+        Map<String, SlaPolicyDto> stagePolicies = new HashMap<>(); // key: serviceCode + ":" + stage
+        for (SlaPolicyDto p : allPolicies) {
+            stagePolicies.put(p.serviceCode() + ":" + p.stage(), p);
             if (p.active() && "PLATFORM_TOTAL".equals(p.stage())) {
                 totalPolicies.put(p.serviceCode(), p);
             }
+        }
+        List<String> trackedStages = List.of("SUBMITTED", "UNDER_VERIFICATION", "ADDITIONAL_INFO_REQUIRED");
+        Map<String, long[]> stageAgg = new LinkedHashMap<>();
+        for (String stg : trackedStages) {
+            stageAgg.put(stg, new long[6]); // entered, notEntered, inactivePolicy, within, atRisk, overdue
         }
 
         String svcFilter = (serviceCode != null && !serviceCode.isBlank()) ? serviceCode.trim().toUpperCase() : null;
@@ -515,6 +523,31 @@ public class SlaAnalyticsService {
             if (ev.verificationHours() != null) verifyList.add(ev.verificationHours());
             if (ev.platformTotalHours() != null) totalProcList.add(ev.platformTotalHours());
 
+            // Stage-specific SLA integration for non-DRAFT applications
+            if (!"EXCLUDED_DRAFT".equals(ev.slaState())) {
+                for (String stg : trackedStages) {
+                    long[] sta = stageAgg.get(stg);
+                    boolean entered = hasEnteredStage(app, stg);
+                    if (!entered) {
+                        sta[1]++; // notEnteredCount (distinct from missing timestamp!)
+                        continue;
+                    }
+                    sta[0]++; // enteredCount
+                    SlaPolicyDto sp = stagePolicies.get(app.serviceCode() + ":" + stg);
+                    if (sp == null || !sp.active()) {
+                        sta[2]++; // inactivePolicyCount
+                        continue;
+                    }
+                    EvaluatedSla stageEv = evaluateApplication(app, sp, now);
+                    switch (stageEv.slaState()) {
+                        case "WITHIN_SLA" -> sta[3]++;
+                        case "AT_RISK" -> sta[4]++;
+                        case "OVERDUE" -> sta[5]++;
+                        default -> {}
+                    }
+                }
+            }
+
             if (app.assignedOperatorId() != null && !app.assignedOperatorId().isBlank()) {
                 opNames.putIfAbsent(app.assignedOperatorId(),
                         app.assignedOperatorName() != null ? app.assignedOperatorName() : app.assignedOperatorId());
@@ -538,13 +571,18 @@ public class SlaAnalyticsService {
             breakdowns.add(new ServiceSlaBreakdownDto(e.getKey(), a[0], a[1], a[2], a[3], a[4], a[5], a[6], pct));
         }
 
+        List<StageSlaBreakdownDto> stageBreakdowns = new ArrayList<>();
+        for (var e : stageAgg.entrySet()) {
+            long[] a = e.getValue();
+            stageBreakdowns.add(new StageSlaBreakdownDto(e.getKey(), a[0], a[1], a[2], a[3], a[4], a[5]));
+        }
+
         List<OperatorWorkloadDto> workloads = new ArrayList<>();
         for (var e : opAgg.entrySet()) {
             long[] a = e.getValue();
             workloads.add(new OperatorWorkloadDto(e.getKey(), opNames.get(e.getKey()), a[0], a[1], a[2]));
         }
-        workloads.sort(Comparator.comparingLong(OperatorWorkloadDto::overdueAssignedCount).reversed()
-                .thenComparingLong(OperatorWorkloadDto::activeAssignedCount).reversed());
+        sortOperatorWorkload(workloads);
 
         atRiskItems.sort(Comparator.comparingDouble(SlaApplicationItemDto::effectiveElapsedHours).reversed());
         overdueItems.sort(Comparator.comparingDouble(SlaApplicationItemDto::effectiveElapsedHours).reversed());
@@ -554,13 +592,33 @@ public class SlaAnalyticsService {
                 "SAMANVAY internal operational SLA targets (not official government processing timelines). DRAFT applications are excluded from SLA countdowns.",
                 totalApps, excludedDraft, withinSla, atRisk, overdue, compWithin, compOverdue, completedPct,
                 avg(firstActionList), avg(verifyList), avg(totalProcList),
-                breakdowns, workloads,
+                breakdowns, stageBreakdowns, workloads,
                 paginate(atRiskItems, safePage, safeSize),
                 paginate(overdueItems, safePage, safeSize),
                 safePage, safeSize,
                 atRiskItems.size(), overdueItems.size(),
                 now.toString()
         );
+    }
+
+    /**
+     * Deterministic operator workload ordering:
+     * overdue DESC -> active DESC -> operatorName ASC (case-insensitive) -> operatorId ASC.
+     */
+    static void sortOperatorWorkload(List<OperatorWorkloadDto> workloads) {
+        workloads.sort(Comparator.comparingLong(OperatorWorkloadDto::overdueAssignedCount).reversed()
+                .thenComparing(Comparator.comparingLong(OperatorWorkloadDto::activeAssignedCount).reversed())
+                .thenComparing(OperatorWorkloadDto::operatorName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
+                .thenComparing(OperatorWorkloadDto::operatorId, Comparator.nullsLast(String::compareTo)));
+    }
+
+    private boolean hasEnteredStage(ApplicationSnapshot app, String stage) {
+        if ("SUBMITTED".equalsIgnoreCase(stage) && app.submittedAt() != null) return true;
+        if (stage.equalsIgnoreCase(app.status())) return true;
+        for (HistoryPoint hp : app.history()) {
+            if (stage.equalsIgnoreCase(hp.newStatus())) return true;
+        }
+        return false;
     }
 
     private List<ApplicationSnapshot> loadApplicationSnapshots(String svcFilter, Instant fromInstant, Instant toInstant) {
@@ -585,7 +643,7 @@ public class SlaAnalyticsService {
             sql.append(" AND a.created_at <= ?");
             params.add(Timestamp.from(toInstant));
         }
-        sql.append(" ORDER BY a.created_at DESC");
+        sql.append(" ORDER BY a.created_at DESC LIMIT 10000");
 
         try (Connection conn = db.openConnection()) {
             // 1. Filter applications FIRST (never scans full history table!)

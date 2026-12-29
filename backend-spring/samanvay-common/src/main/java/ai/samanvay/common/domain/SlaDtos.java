@@ -62,6 +62,16 @@ public final class SlaDtos {
             double completedWithinSlaPct
     ) {}
 
+    public record StageSlaBreakdownDto(
+            String stage,
+            long enteredCount,
+            long notEnteredCount,
+            long inactivePolicyCount,
+            long withinSlaCount,
+            long atRiskCount,
+            long overdueCount
+    ) {}
+
     public record OperatorWorkloadDto(
             String operatorId,
             String operatorName,
@@ -99,6 +109,7 @@ public final class SlaDtos {
             Double avgVerificationDurationHours,
             Double avgPlatformProcessingHours,
             List<ServiceSlaBreakdownDto> serviceBreakdown,
+            List<StageSlaBreakdownDto> stageBreakdown,
             List<OperatorWorkloadDto> operatorWorkload,
             List<SlaApplicationItemDto> atRiskApplications,
             List<SlaApplicationItemDto> overdueApplications,

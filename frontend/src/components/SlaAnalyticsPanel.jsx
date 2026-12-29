@@ -201,6 +201,40 @@ export default function SlaAnalyticsPanel() {
             </div>
           </div>
 
+          {Array.isArray(data.stageBreakdown) && data.stageBreakdown.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wide text-slate-400">Stage-Wise SLA Breakdown</div>
+              <div className="overflow-x-auto rounded-xl border border-slate-200/70 dark:border-night-border">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 dark:bg-night-elevated text-slate-500">
+                    <tr>
+                      <th className="text-left px-3 py-2">Stage</th>
+                      <th className="text-right px-2 py-2">Entered</th>
+                      <th className="text-right px-2 py-2">Not Entered</th>
+                      <th className="text-right px-2 py-2">Within</th>
+                      <th className="text-right px-2 py-2">At Risk</th>
+                      <th className="text-right px-2 py-2">Overdue</th>
+                      <th className="text-right px-3 py-2">Policy Off</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-night-border">
+                    {data.stageBreakdown.map((s) => (
+                      <tr key={s.stage}>
+                        <td className="px-3 py-2 font-semibold dark:text-white">{s.stage}</td>
+                        <td className="px-2 py-2 text-right">{s.enteredCount}</td>
+                        <td className="px-2 py-2 text-right text-slate-400">{s.notEnteredCount}</td>
+                        <td className="px-2 py-2 text-right text-emerald-600 dark:text-emerald-400">{s.withinSlaCount}</td>
+                        <td className="px-2 py-2 text-right text-amber-600 dark:text-amber-400">{s.atRiskCount}</td>
+                        <td className="px-2 py-2 text-right text-rose-600 dark:text-rose-400">{s.overdueCount}</td>
+                        <td className="px-3 py-2 text-right text-slate-400">{s.inactivePolicyCount}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {(data.atRiskApplications?.length > 0 || data.overdueApplications?.length > 0) && (
             <div className="grid lg:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-night-border">
               {[

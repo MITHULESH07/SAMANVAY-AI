@@ -199,11 +199,31 @@ class Phase74ReassignmentAndSlaTests {
         assertThrows(OperatorTransactionalService.ForbiddenException.class,
                 () -> tx.executeAdminReassign(appId, admPrincipal, oprNoPerm, "Missing VIEW_APPLICATIONS"));
 
-        // 8. Scoped analytics date filter query (returns real DB matches without full history scan)
-        SlaAnalyticsResponse analytics = sla.computeAnalytics("PAN", "2026-01-01", "2026-12-31", 0, 10);
+        // 8. Scoped analytics date filter query & stageBreakdown & pagination total stability
+        SlaAnalyticsResponse analytics = sla.computeAnalytics("PAN", "2026-01-01", "2026-12-31", 0, 1);
         assertTrue(analytics.success());
         assertTrue(analytics.totalApplications() >= 1);
         assertTrue(analytics.excludedDraftCount() >= 1);
+        assertNotNull(analytics.stageBreakdown());
+        assertEquals(3, analytics.stageBreakdown().size(), "Expected SUBMITTED, UNDER_VERIFICATION, ADDITIONAL_INFO_REQUIRED stage breakdowns");
+        SlaAnalyticsResponse page2 = sla.computeAnalytics("PAN", "2026-01-01", "2026-12-31", 0, 20);
+        assertEquals(analytics.totalApplications(), page2.totalApplications(), "Aggregate totals must remain independent of page size");
+        assertEquals(analytics.totalOverdue(), page2.totalOverdue());
+        assertEquals(analytics.totalAtRisk(), page2.totalAtRisk());
+    }
+
+    @Test
+    void testOperatorWorkloadSortingOrder() {
+        List<OperatorWorkloadDto> list = new ArrayList<>(List.of(
+                new OperatorWorkloadDto("OPR-C", "Charlie", 5, 1, 2),
+                new OperatorWorkloadDto("OPR-A", "Alice", 3, 2, 1),
+                new OperatorWorkloadDto("OPR-B", "Bob", 7, 2, 0),
+                new OperatorWorkloadDto("OPR-D", "Dave", 5, 1, 3),
+                new OperatorWorkloadDto("OPR-E", "Aaron", 5, 1, 0)
+        ));
+        SlaAnalyticsService.sortOperatorWorkload(list);
+        assertEquals(List.of("OPR-B", "OPR-A", "OPR-E", "OPR-C", "OPR-D"),
+                list.stream().map(OperatorWorkloadDto::operatorId).toList());
     }
 
     @Test
