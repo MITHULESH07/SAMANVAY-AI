@@ -48,6 +48,45 @@ public class FileContentValidator {
             byte[] bytes
     ) {}
 
+    /**
+     * Phase 7.8 (F-76-06): Temp-file-backed validated upload that avoids materializing
+     * the entire document into a Java heap byte[]. Always use inside try-with-resources.
+     */
+    public static final class ValidatedStream implements AutoCloseable {
+        private final String detectedContentType;
+        private final String sanitizedFilename;
+        private final long fileSize;
+        private final String checksumSha256;
+        private final Path tempFile;
+
+        public ValidatedStream(String detectedContentType, String sanitizedFilename,
+                               long fileSize, String checksumSha256, Path tempFile) {
+            this.detectedContentType = detectedContentType;
+            this.sanitizedFilename = sanitizedFilename;
+            this.fileSize = fileSize;
+            this.checksumSha256 = checksumSha256;
+            this.tempFile = tempFile;
+        }
+
+        public String detectedContentType() { return detectedContentType; }
+        public String sanitizedFilename() { return sanitizedFilename; }
+        public long fileSize() { return fileSize; }
+        public String checksumSha256() { return checksumSha256; }
+
+        public InputStream openStream() throws IOException {
+            return Files.newInputStream(tempFile);
+        }
+
+        public Path tempFile() { return tempFile; }
+
+        @Override
+        public void close() {
+            if (tempFile != null) {
+                try { Files.deleteIfExists(tempFile); } catch (IOException ignored) {}
+            }
+        }
+    }
+
     public static class InvalidFileException extends RuntimeException {
         public InvalidFileException(String message) { super(message); }
     }
@@ -66,6 +105,90 @@ public class FileContentValidator {
         this.maxPdfPages = maxPdfPages;
         this.maxImageDimension = maxImageDimension;
         this.maxImagePixels = Math.max(1024L, maxImagePixels);
+    }
+
+    /**
+     * Phase 7.8 (F-76-06): Bounded streaming ingestion & validation WITHOUT loading the entire
+     * file into a heap byte[]. Cleans up temporary files automatically on failure; caller MUST
+     * close the returned ValidatedStream (use try-with-resources).
+     */
+    public ValidatedStream validateStreamToTempFile(InputStream in, String originalFilename) {
+        if (in == null) {
+            throw new InvalidFileException("Empty files are not allowed.");
+        }
+        String sanitized = sanitizeFilename(originalFilename);
+        Path ingestTmp = null;
+        Path finalTmp = null;
+        boolean handoff = false;
+        try {
+            ingestTmp = Files.createTempFile("samanvay-upload-", ".bin");
+            long total = 0;
+            byte[] buf = new byte[8192];
+            byte[] header = new byte[16];
+            int headerLen = 0;
+            try (OutputStream out = Files.newOutputStream(ingestTmp)) {
+                int read;
+                while ((read = in.read(buf)) != -1) {
+                    total += read;
+                    if (total > maxFileSizeBytes) {
+                        throw new InvalidFileException("File exceeds maximum allowed size of " + (maxFileSizeBytes / (1024 * 1024)) + " MB.");
+                    }
+                    if (headerLen < header.length) {
+                        int copy = Math.min(header.length - headerLen, read);
+                        System.arraycopy(buf, 0, header, headerLen, copy);
+                        headerLen += copy;
+                    }
+                    out.write(buf, 0, read);
+                }
+            }
+            if (total == 0) {
+                throw new InvalidFileException("Empty files are not allowed.");
+            }
+            byte[] magic = new byte[headerLen];
+            System.arraycopy(header, 0, magic, 0, headerLen);
+
+            String detectedMime;
+            if (startsWith(magic, PDF_MAGIC)) {
+                validatePdfFileWithPdfBox(ingestTmp);
+                detectedMime = "application/pdf";
+                finalTmp = ingestTmp;
+            } else if (startsWith(magic, PNG_MAGIC)) {
+                finalTmp = validateAndReencodeImageFile(ingestTmp, "png", "PNG");
+                detectedMime = "image/png";
+            } else if (startsWith(magic, JPEG_MAGIC)) {
+                finalTmp = validateAndReencodeImageFile(ingestTmp, "jpg", "JPEG");
+                detectedMime = "image/jpeg";
+            } else {
+                throw new InvalidFileException("Unsupported or spoofed file format. Only valid PDF, JPEG, and PNG files are accepted.");
+            }
+
+            if (containsHtmlPolyglotMarker(finalTmp)) {
+                throw new InvalidFileException("Rejected polyglot or active HTML content.");
+            }
+
+            long finalSize = Files.size(finalTmp);
+            String sha256;
+            try (InputStream hashIn = Files.newInputStream(finalTmp)) {
+                sha256 = sha256Hex(hashIn);
+            }
+            handoff = true;
+            return new ValidatedStream(detectedMime, sanitized, finalSize, sha256, finalTmp);
+        } catch (InvalidFileException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new InvalidFileException("Failed to read uploaded file safely.");
+        } finally {
+            if (!handoff) {
+                if (finalTmp != null && !finalTmp.equals(ingestTmp)) {
+                    try { Files.deleteIfExists(finalTmp); } catch (IOException ignored) {}
+                }
+                if (ingestTmp != null) {
+                    try { Files.deleteIfExists(ingestTmp); } catch (IOException ignored) {}
+                }
+            } else if (finalTmp != null && ingestTmp != null && !finalTmp.equals(ingestTmp)) {
+                try { Files.deleteIfExists(ingestTmp); } catch (IOException ignored) {}
+            }
+        }
     }
 
     /**
@@ -282,6 +405,148 @@ public class FileContentValidator {
         } catch (Exception e) {
             throw new InvalidFileException("Failed to decode " + label + " image safely.");
         }
+    }
+
+    private void validatePdfFileWithPdfBox(Path pdfFile) {
+        try (PDDocument doc = Loader.loadPDF(pdfFile.toFile())) {
+            if (doc.isEncrypted()) {
+                throw new InvalidFileException("Encrypted or password-protected PDF files are not supported.");
+            }
+            int pages = doc.getNumberOfPages();
+            if (pages <= 0) {
+                throw new InvalidFileException("Malformed PDF file: contains zero pages.");
+            }
+            if (pages > maxPdfPages) {
+                throw new InvalidFileException("PDF exceeds maximum allowed page count (" + maxPdfPages + ").");
+            }
+            PDDocumentCatalog catalog = doc.getDocumentCatalog();
+            if (catalog != null) {
+                PDDocumentNameDictionary names = catalog.getNames();
+                if (names != null) {
+                    if (names.getJavaScript() != null) {
+                        throw new InvalidFileException("PDF contains JavaScript active content and was rejected.");
+                    }
+                    if (names.getEmbeddedFiles() != null) {
+                        throw new InvalidFileException("PDF contains embedded files and was rejected.");
+                    }
+                }
+                COSDictionary catDict = catalog.getCOSObject();
+                if (catDict.containsKey(COSName.OPEN_ACTION) || catDict.containsKey(COSName.AA)) {
+                    throw new InvalidFileException("PDF contains automatic open/additional actions and was rejected.");
+                }
+                if (catalog.getAcroForm() != null && catalog.getAcroForm().hasXFA()) {
+                    throw new InvalidFileException("PDF contains dynamic XFA forms and was rejected.");
+                }
+                if (containsDangerousCosDictionary(catDict, 0)) {
+                    throw new InvalidFileException("PDF contains prohibited active-content dictionary entries.");
+                }
+            }
+            if (fileContainsAnyMarker(pdfFile, "/JavaScript", "/Launch", "/EmbeddedFile", "/RichMedia")) {
+                throw new InvalidFileException("PDF contains prohibited active-content markers and was rejected.");
+            }
+        } catch (InvalidFileException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new InvalidFileException("Malformed or unsupported PDF structure.");
+        }
+    }
+
+    private Path validateAndReencodeImageFile(Path sourceFile, String formatName, String label) {
+        Path outTmp = null;
+        boolean ok = false;
+        try (ImageInputStream iis = ImageIO.createImageInputStream(sourceFile.toFile())) {
+            if (iis == null) {
+                throw new InvalidFileException("Malformed or unreadable " + label + " image stream.");
+            }
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(iis);
+            if (!readers.hasNext()) {
+                throw new InvalidFileException("Unsupported or malformed " + label + " image.");
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(iis, true, true);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                if (width <= 0 || height <= 0) {
+                    throw new InvalidFileException("Invalid " + label + " image dimensions.");
+                }
+                if (width > maxImageDimension || height > maxImageDimension) {
+                    throw new InvalidFileException(label + " image dimensions exceed maximum allowed " + maxImageDimension + "x" + maxImageDimension + ".");
+                }
+                long pixels = (long) width * (long) height;
+                if (pixels > maxImagePixels) {
+                    throw new InvalidFileException(label + " image exceeds maximum allowed pixel count (" + maxImagePixels + ").");
+                }
+                BufferedImage img = reader.read(0);
+                if (img == null) {
+                    throw new InvalidFileException("Failed to decode " + label + " image.");
+                }
+                BufferedImage safe = "jpg".equals(formatName)
+                        ? new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+                        : img;
+                if ("jpg".equals(formatName)) {
+                    var g = safe.createGraphics();
+                    g.drawImage(img, 0, 0, null);
+                    g.dispose();
+                }
+                outTmp = Files.createTempFile("samanvay-img-", "." + formatName);
+                try (OutputStream out = Files.newOutputStream(outTmp)) {
+                    if (!ImageIO.write(safe, formatName, out)) {
+                        throw new InvalidFileException("Failed to re-encode " + label + " image safely.");
+                    }
+                }
+                ok = true;
+                return outTmp;
+            } finally {
+                reader.dispose();
+            }
+        } catch (InvalidFileException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new InvalidFileException("Failed to decode " + label + " image safely.");
+        } finally {
+            if (!ok && outTmp != null) {
+                try { Files.deleteIfExists(outTmp); } catch (IOException ignored) {}
+            }
+        }
+    }
+
+    private boolean containsHtmlPolyglotMarker(Path file) throws IOException {
+        return fileContainsAnyMarkerLower(file, "<html", "<!doctype html");
+    }
+
+    private boolean fileContainsAnyMarker(Path file, String... markers) throws IOException {
+        byte[] buf = new byte[8192];
+        String tail = "";
+        try (InputStream is = Files.newInputStream(file)) {
+            int read;
+            while ((read = is.read(buf)) != -1) {
+                String chunk = tail + new String(buf, 0, read, StandardCharsets.ISO_8859_1);
+                for (String m : markers) {
+                    if (chunk.contains(m)) return true;
+                }
+                int keep = Math.min(chunk.length(), 64);
+                tail = chunk.substring(chunk.length() - keep);
+            }
+        }
+        return false;
+    }
+
+    private boolean fileContainsAnyMarkerLower(Path file, String... markers) throws IOException {
+        byte[] buf = new byte[8192];
+        String tail = "";
+        try (InputStream is = Files.newInputStream(file)) {
+            int read;
+            while ((read = is.read(buf)) != -1) {
+                String chunk = (tail + new String(buf, 0, read, StandardCharsets.ISO_8859_1)).toLowerCase();
+                for (String m : markers) {
+                    if (chunk.contains(m)) return true;
+                }
+                int keep = Math.min(chunk.length(), 64);
+                tail = chunk.substring(chunk.length() - keep);
+            }
+        }
+        return false;
     }
 
     public static String sanitizeFilename(String raw) {

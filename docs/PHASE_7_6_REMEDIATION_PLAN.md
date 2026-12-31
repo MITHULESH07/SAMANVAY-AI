@@ -9,9 +9,9 @@ Based directly on verified source inspection in [PHASE_7_6_FULL_SYSTEM_AUDIT.md]
 | `F-76-03` | **P1** | `DocumentVaultService.java` | Unknown `VAULT_STORAGE_PROVIDER` silently falls back to `LOCAL_PRIVATE` | **RESOLVED (Phase 7.7)** |
 | `F-76-04` | **P2** | `ScopedSseService.java` | `Executors.newFixedThreadPool()` uses unbounded `LinkedBlockingQueue` | **RESOLVED (Phase 7.7)** |
 | `F-76-05` | **P2** | `frontend/src/services/api.js` | Legacy `/api/orchestrate/{id}/events?token=` passes JWT in query string | **RESOLVED (Phase 7.7)** |
-| `F-76-06` | **P2** | `FileContentValidator.java` / `DocumentVaultService.java` | Validated bytes up to `5 MB` materialized into `byte[]` | Deferred (bounded at `5 MB`) |
-| `F-76-07` | **P2** | `VaultOrphanReconciler.java` | Implemented reconciler lacks scheduled background trigger | Deferred (ops wiring) |
-| `F-76-08` | **P3** | `frontend/src/pages/CitizenLogin.jsx` | Operator signing in via `/login` lands on `/citizen` instead of `/admin/queue` | Deferred (UX) |
+| `F-76-06` | **P2** | `FileContentValidator.java` / `DocumentVaultService.java` | Validated bytes up to `5 MB` materialized into `byte[]` | **RESOLVED (Phase 7.8)** |
+| `F-76-07` | **P2** | `VaultOrphanReconciler.java` | Implemented reconciler lacks scheduled background trigger | **RESOLVED (Phase 7.8)** |
+| `F-76-08` | **P3** | `frontend/src/pages/CitizenLogin.jsx` | Operator signing in via `/login` lands on `/citizen` instead of `/admin/queue` | **RESOLVED (Phase 7.8)** |
 
 ---
 

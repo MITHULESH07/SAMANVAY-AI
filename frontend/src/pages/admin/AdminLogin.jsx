@@ -1,10 +1,12 @@
 import { useState } from "react"
-import { useNavigate, Link } from "react-router-dom"
+import { useNavigate, Link, useLocation } from "react-router-dom"
 import { ShieldCheck, Lock, ArrowLeft, AlertCircle, Mail } from "lucide-react"
 import { adminLogin } from "../../services/adminApi"
+import { extractRolesFromAuthResponse, resolvePostLoginRoute } from "../../utils/authRouting"
 
 export default function AdminLogin() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
@@ -16,9 +18,9 @@ export default function AdminLogin() {
     setLoading(true)
     try {
       const res = await adminLogin(password, identifier.trim())
-      const roles = Array.isArray(res?.roles) ? res.roles : Array.isArray(res?.user?.roles) ? res.user.roles : []
-      const isOperatorOnly = roles.includes("OPERATOR") && !roles.includes("ADMIN")
-      navigate(isOperatorOnly ? "/admin/queue" : "/admin", { replace: true })
+      const roles = extractRolesFromAuthResponse(res)
+      const requestedFrom = location.state?.from || null
+      navigate(resolvePostLoginRoute(roles, requestedFrom), { replace: true })
     } catch (err) {
       setError(err.message || "Invalid admin credentials")
     } finally {

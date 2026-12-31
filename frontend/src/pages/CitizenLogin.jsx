@@ -1,7 +1,8 @@
 import { useState } from "react"
-import { useNavigate, Link } from "react-router-dom"
+import { useNavigate, Link, useLocation } from "react-router-dom"
 import { Lock, Mail, User, ArrowLeft, AlertCircle, Sparkles, MapPin, Phone, CheckCircle2 } from "lucide-react"
 import { citizenLogin, citizenRegister } from "../services/api"
+import { extractRolesFromAuthResponse, resolvePostLoginRoute } from "../utils/authRouting"
 
 const PASSWORD_RULES = [
   { id: "len", label: "At least 8 characters", test: (p) => p.length >= 8 },
@@ -13,6 +14,7 @@ const PASSWORD_RULES = [
 
 export default function CitizenLogin() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [mode, setMode] = useState("login")
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
@@ -47,10 +49,11 @@ export default function CitizenLogin() {
 
     setLoading(true)
     try {
+      let authRes
       if (mode === "login") {
-        await citizenLogin(identifier.trim(), password)
+        authRes = await citizenLogin(identifier.trim(), password)
       } else {
-        await citizenRegister({
+        authRes = await citizenRegister({
           fullName: name.trim(),
           name: name.trim(),
           email: email.trim(),
@@ -61,7 +64,9 @@ export default function CitizenLogin() {
           state: stateName.trim(),
         })
       }
-      navigate("/citizen", { replace: true })
+      const roles = extractRolesFromAuthResponse(authRes)
+      const requestedFrom = location.state?.from || null
+      navigate(resolvePostLoginRoute(roles, requestedFrom), { replace: true })
     } catch (err) {
       setError(err.message || "Authentication failed.")
     } finally {

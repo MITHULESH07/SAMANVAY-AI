@@ -20,6 +20,7 @@ import java.sql.*;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.concurrent.Semaphore;
 
 /**
  * Phase 7.2 — Secure Document Vault core service.
@@ -77,6 +78,7 @@ public class DocumentVaultService {
     private final long maxFileSizeBytes;
     private final int maxDocsPerApplication;
     private final int retentionDays;
+    private final Semaphore uploadPermits;
 
     private volatile VaultFailureStage failureHook = VaultFailureStage.NONE;
 
@@ -96,6 +98,7 @@ public class DocumentVaultService {
             @Value("${samanvay.vault.max-pdf-pages:50}") int maxPdfPages,
             @Value("${samanvay.vault.max-image-dimension:8192}") int maxImageDimension,
             @Value("${samanvay.vault.max-image-pixels:16000000}") long maxImagePixels,
+            @Value("${samanvay.vault.max-concurrent-uploads:16}") int maxConcurrentUploads,
             @Value("${samanvay.vault.retention-days:365}") int retentionDays,
             @Value("${samanvay.vault.scanner-mode:FAIL_CLOSED}") String scannerMode,
             @Value("${samanvay.vault.clamav-host:127.0.0.1}") String clamavHost,
@@ -107,6 +110,7 @@ public class DocumentVaultService {
         this.maxFileSizeBytes = maxFileSizeBytes;
         this.maxDocsPerApplication = maxDocsPerApplication;
         this.retentionDays = retentionDays;
+        this.uploadPermits = new Semaphore(Math.max(1, maxConcurrentUploads), true);
         this.validator = new FileContentValidator(maxFileSizeBytes, maxPdfPages, maxImageDimension, maxImagePixels);
 
         // Phase 7.7 (F-76-03): Explicitly validate VAULT_STORAGE_PROVIDER — never silently fall back!
@@ -145,6 +149,32 @@ public class DocumentVaultService {
         }
     }
 
+    /** Backwards-compatible constructor preserving existing 19-arg callers (default maxConcurrentUploads=16). */
+    public DocumentVaultService(
+            SamanvayDatabaseService db,
+            TrustedServiceCatalog catalog,
+            ObjectMapper mapper,
+            Environment env,
+            String storageProvider,
+            String storageDir,
+            String s3Bucket,
+            String s3Region,
+            String s3KmsKeyId,
+            long maxFileSizeBytes,
+            int maxDocsPerApplication,
+            int maxPdfPages,
+            int maxImageDimension,
+            long maxImagePixels,
+            int retentionDays,
+            String scannerMode,
+            String clamavHost,
+            int clamavPort,
+            int clamavTimeoutMs) {
+        this(db, catalog, mapper, env, storageProvider, storageDir, s3Bucket, s3Region, s3KmsKeyId,
+                maxFileSizeBytes, maxDocsPerApplication, maxPdfPages, maxImageDimension, maxImagePixels,
+                16, retentionDays, scannerMode, clamavHost, clamavPort, clamavTimeoutMs);
+    }
+
     /** Test-friendly constructor allowing isolated storage & scanner injection. */
     public DocumentVaultService(
             SamanvayDatabaseService db,
@@ -163,6 +193,38 @@ public class DocumentVaultService {
         this.maxFileSizeBytes = maxFileSizeBytes;
         this.maxDocsPerApplication = maxDocsPerApplication;
         this.retentionDays = retentionDays;
+        this.uploadPermits = new Semaphore(16, true);
+        this.validator = new FileContentValidator(maxFileSizeBytes, 50, 8192);
+    }
+
+    public DocumentStorageProvider getStorage() {
+        return storage;
+    }
+
+    public SamanvayDatabaseService getDb() {
+        return db;
+    }
+
+    /** Test-friendly constructor with explicit concurrency limit. */
+    public DocumentVaultService(
+            SamanvayDatabaseService db,
+            TrustedServiceCatalog catalog,
+            ObjectMapper mapper,
+            DocumentStorageProvider storage,
+            MalwareScannerProvider scanner,
+            long maxFileSizeBytes,
+            int maxDocsPerApplication,
+            int retentionDays,
+            int maxConcurrentUploads) {
+        this.db = db;
+        this.catalog = catalog;
+        this.mapper = mapper;
+        this.storage = storage;
+        this.scanner = scanner;
+        this.maxFileSizeBytes = maxFileSizeBytes;
+        this.maxDocsPerApplication = maxDocsPerApplication;
+        this.retentionDays = retentionDays;
+        this.uploadPermits = new Semaphore(Math.max(1, maxConcurrentUploads), true);
         this.validator = new FileContentValidator(maxFileSizeBytes, 50, 8192);
     }
 
@@ -306,6 +368,16 @@ public class DocumentVaultService {
                                         byte[] rawContent,
                                         InputStream rawStream,
                                         String replacingDocumentId) {
+        // 0. Bounded concurrent upload admission (Phase 7.8 / F-76-06)
+        if (!uploadPermits.tryAcquire()) {
+            db.writeAuditLog(principal.userId(), "DOCUMENT_UPLOAD_THROTTLED", "DOCUMENT", applicationId, "RATE_LIMITED",
+                    Map.of("reason", "concurrent_upload_limit"));
+            throw new ConflictException("UPLOAD_CONCURRENCY_LIMIT",
+                    "Too many concurrent document uploads in progress. Please retry shortly.");
+        }
+
+        FileContentValidator.ValidatedStream validatedStream = null;
+        try {
         // 1. Pre-check ownership, application state, and TRUSTED requirement catalog!
         String reqCode = requirementCode == null ? "" : requirementCode.trim().toUpperCase();
         String trustedDocType;
@@ -323,20 +395,44 @@ public class DocumentVaultService {
             throw new IllegalStateException("Database error checking application", e);
         }
 
-        // 2. Bounded validation (never trusts client MIME, extension, or documentType!)
-        FileContentValidator.ValidatedFile validated;
+        // 2. Bounded validation (streaming temp-file path avoids full-file byte[] materialization!)
+        String detectedMime;
+        String sanitizedFilename;
+        long fileSize;
+        String checksumSha256;
+        byte[] memoryBytes = null;
         try {
-            validated = rawStream != null
-                    ? validator.validateStream(rawStream, originalFilename)
-                    : validator.validate(rawContent, originalFilename);
+            if (rawStream != null) {
+                validatedStream = validator.validateStreamToTempFile(rawStream, originalFilename);
+                detectedMime = validatedStream.detectedContentType();
+                sanitizedFilename = validatedStream.sanitizedFilename();
+                fileSize = validatedStream.fileSize();
+                checksumSha256 = validatedStream.checksumSha256();
+            } else {
+                FileContentValidator.ValidatedFile vf = validator.validate(rawContent, originalFilename);
+                detectedMime = vf.detectedContentType();
+                sanitizedFilename = vf.sanitizedFilename();
+                fileSize = vf.fileSize();
+                checksumSha256 = vf.checksumSha256();
+                memoryBytes = vf.bytes();
+            }
         } catch (FileContentValidator.InvalidFileException e) {
             db.writeAuditLog(principal.userId(), "DOCUMENT_UPLOAD_REJECTED", "DOCUMENT", applicationId, "INVALID_FILE",
                     Map.of("reason", e.getMessage()));
             throw new BadRequestException(e.getMessage());
         }
 
-        // 3. Malware scan (fail closed!)
-        MalwareScannerProvider.ScanResult scan = scanner.scan(validated.bytes());
+        // 3. Malware scan (fail closed, streaming for stream uploads!)
+        MalwareScannerProvider.ScanResult scan;
+        if (validatedStream != null) {
+            try (InputStream scanIn = validatedStream.openStream()) {
+                scan = scanner.scan(scanIn, fileSize);
+            } catch (IOException e) {
+                scan = new MalwareScannerProvider.ScanResult(MalwareScannerProvider.ScanStatus.SCAN_FAILED, "Stream scan read failure.");
+            }
+        } else {
+            scan = scanner.scan(memoryBytes);
+        }
         if (scan.status() == MalwareScannerProvider.ScanStatus.INFECTED) {
             db.writeAuditLog(principal.userId(), "DOCUMENT_MALWARE_DETECTED", "DOCUMENT", applicationId, "INFECTED",
                     Map.of("scanner", scanner.scannerName()));
@@ -348,13 +444,19 @@ public class DocumentVaultService {
             throw new UnprocessableException("SCAN_FAILED", "Security scanning is currently unavailable; file could not be accepted.");
         }
 
-        // 4. Store bytes privately
+        // 4. Store privately (streaming directly from temp file for stream uploads!)
         String docId = "DOC-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         String docRef = "DV-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         String storageKey = "vault/" + principal.userId() + "/" + UUID.randomUUID();
         boolean storedOnDisk = false;
         try {
-            storage.store(storageKey, new ByteArrayInputStream(validated.bytes()), validated.fileSize(), validated.detectedContentType());
+            if (validatedStream != null) {
+                try (InputStream storeIn = validatedStream.openStream()) {
+                    storage.store(storageKey, storeIn, fileSize, detectedMime);
+                }
+            } else {
+                storage.store(storageKey, new ByteArrayInputStream(memoryBytes), fileSize, detectedMime);
+            }
             storedOnDisk = true;
         } catch (IOException e) {
             db.writeAuditLog(principal.userId(), "DOCUMENT_STORAGE_FAILED", "DOCUMENT", applicationId, "ERROR",
@@ -433,12 +535,12 @@ public class DocumentVaultService {
                 ps.setString(2, docRef);
                 ps.setString(3, principal.userId());
                 ps.setString(4, finalDocType);
-                ps.setString(5, validated.sanitizedFilename());
-                ps.setString(6, validated.detectedContentType());
-                ps.setLong(7, validated.fileSize());
+                ps.setString(5, sanitizedFilename);
+                ps.setString(6, detectedMime);
+                ps.setLong(7, fileSize);
                 ps.setString(8, storage.providerName());
                 ps.setString(9, storageKey);
-                ps.setString(10, validated.checksumSha256());
+                ps.setString(10, checksumSha256);
                 ps.setString(11, scan.status().name());
                 ps.setTimestamp(12, Timestamp.from(now));
                 ps.setString(13, scan.detail());
@@ -506,15 +608,15 @@ public class DocumentVaultService {
             insertAuditLog(conn, principal.userId(),
                     replacingDocumentId != null ? "DOCUMENT_REPLACED" : "DOCUMENT_UPLOADED",
                     "DOCUMENT", docId, "SUCCESS",
-                    Map.of("applicationId", ctx.applicationId, "requirementCode", reqCode, "fileSize", validated.fileSize(), "contentType", validated.detectedContentType()));
+                    Map.of("applicationId", ctx.applicationId, "requirementCode", reqCode, "fileSize", fileSize, "contentType", detectedMime));
             maybeFail(VaultFailureStage.AFTER_AUDIT_INSERT);
 
             conn.commit();
 
             return new CitizenDocumentDto(
                     docId, docRef, ctx.applicationId, reqCode, finalDocType,
-                    validated.sanitizedFilename(), validated.detectedContentType(),
-                    validated.fileSize(), validated.checksumSha256(),
+                    sanitizedFilename, detectedMime,
+                    fileSize, checksumSha256,
                     "UPLOADED", scan.status().name(), "UNVERIFIED", "ACTIVE",
                     null, null, now.toString(), null
             );
@@ -539,6 +641,12 @@ public class DocumentVaultService {
             if (conn != null) {
                 try { conn.setAutoCommit(true); conn.close(); } catch (SQLException ignored) {}
             }
+        }
+        } finally {
+            if (validatedStream != null) {
+                validatedStream.close();
+            }
+            uploadPermits.release();
         }
     }
 

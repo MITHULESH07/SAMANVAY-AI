@@ -66,7 +66,7 @@ jobs:
         working-directory: backend-spring
         run: |
           mvn -B -pl orchestrator-service -am test \
-            "-Dtest=OperatorCycle5PostgresIntegrationTests,Phase71NotificationsPostgresIntegrationTests,Phase72DocumentVaultPostgresIntegrationTests,Phase73WorkflowBridgePostgresIntegrationTests,Phase74ReassignmentAndSlaTests,Phase75ScopedSsePostgresIntegrationTests,Phase77DomainAuthAndStatusRegressionTests" \
+            "-Dtest=OperatorCycle5PostgresIntegrationTests,Phase71NotificationsPostgresIntegrationTests,Phase72DocumentVaultPostgresIntegrationTests,Phase73WorkflowBridgePostgresIntegrationTests,Phase74ReassignmentAndSlaTests,Phase75ScopedSsePostgresIntegrationTests,Phase77DomainAuthAndStatusRegressionTests,Phase78VaultStreamingAndReconciliationTests" \
             "-Dsurefire.failIfNoSpecifiedTests=false"
 
       - name: Assert integration tests were not skipped
@@ -78,7 +78,8 @@ jobs:
             "ai.samanvay.orchestrator.domain.Phase73WorkflowBridgePostgresIntegrationTests" \
             "ai.samanvay.orchestrator.domain.Phase74ReassignmentAndSlaTests" \
             "ai.samanvay.orchestrator.sse.Phase75ScopedSsePostgresIntegrationTests" \
-            "ai.samanvay.orchestrator.domain.Phase77DomainAuthAndStatusRegressionTests"; do
+            "ai.samanvay.orchestrator.domain.Phase77DomainAuthAndStatusRegressionTests" \
+            "ai.samanvay.orchestrator.vault.Phase78VaultStreamingAndReconciliationTests"; do
             REPORT="backend-spring/orchestrator-service/target/surefire-reports/TEST-${ITEM}.xml"
             test -f "$REPORT"
             SKIPPED=$(grep -o 'skipped="[0-9]*"' "$REPORT" | head -n1 | tr -dc '0-9')
