@@ -13,6 +13,13 @@ samanvay:
   vault:
     storage-provider: ${VAULT_STORAGE_PROVIDER:LOCAL_PRIVATE}
     storage-dir: ${VAULT_STORAGE_DIR:${user.home}/.samanvay/vault-storage}
+    s3:
+      bucket: ${VAULT_S3_BUCKET:}
+      region: ${VAULT_S3_REGION:}
+      endpoint: ${VAULT_S3_ENDPOINT:}
+      kms-key-id: ${VAULT_S3_KMS_KEY_ID:}
+      path-style-access: ${VAULT_S3_PATH_STYLE:false}
+      timeout-ms: ${VAULT_S3_TIMEOUT_MS:15000}
     max-file-size-bytes: ${VAULT_MAX_FILE_SIZE_BYTES:5242880}
     max-documents-per-application: ${VAULT_MAX_DOCS_PER_APP:12}
     max-pdf-pages: ${VAULT_MAX_PDF_PAGES:50}

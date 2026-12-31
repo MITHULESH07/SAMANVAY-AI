@@ -2,9 +2,11 @@ package ai.samanvay.orchestrator.vault;
 
 import ai.samanvay.common.domain.VaultDtos.*;
 import ai.samanvay.common.security.AuthPrincipal;
+import ai.samanvay.common.security.SecretValidation;
 import ai.samanvay.orchestrator.data.SamanvayDatabaseService;
 import ai.samanvay.orchestrator.domain.TrustedServiceCatalog;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -92,7 +94,10 @@ public class DocumentVaultService {
             @Value("${samanvay.vault.storage-dir:${user.home}/.samanvay/vault-storage}") String storageDir,
             @Value("${samanvay.vault.s3.bucket:}") String s3Bucket,
             @Value("${samanvay.vault.s3.region:}") String s3Region,
+            @Value("${samanvay.vault.s3.endpoint:}") String s3Endpoint,
             @Value("${samanvay.vault.s3.kms-key-id:}") String s3KmsKeyId,
+            @Value("${samanvay.vault.s3.path-style-access:false}") boolean s3PathStyleAccess,
+            @Value("${samanvay.vault.s3.timeout-ms:15000}") long s3TimeoutMs,
             @Value("${samanvay.vault.max-file-size-bytes:5242880}") long maxFileSizeBytes,
             @Value("${samanvay.vault.max-documents-per-application:12}") int maxDocsPerApplication,
             @Value("${samanvay.vault.max-pdf-pages:50}") int maxPdfPages,
@@ -113,11 +118,10 @@ public class DocumentVaultService {
         this.uploadPermits = new Semaphore(Math.max(1, maxConcurrentUploads), true);
         this.validator = new FileContentValidator(maxFileSizeBytes, maxPdfPages, maxImageDimension, maxImagePixels);
 
-        // Phase 7.7 (F-76-03): Explicitly validate VAULT_STORAGE_PROVIDER — never silently fall back!
+        // Phase 7.7 (F-76-03) + PR-2.1 (PRA-002): Explicitly validate VAULT_STORAGE_PROVIDER — never silently fall back!
         String normalizedProvider = storageProvider == null ? "" : storageProvider.trim().toUpperCase();
         String[] activeProfiles = env != null ? env.getActiveProfiles() : new String[0];
-        boolean isProd = Arrays.stream(activeProfiles)
-                .anyMatch(p -> "prod".equalsIgnoreCase(p) || "production".equalsIgnoreCase(p));
+        boolean isProd = SecretValidation.isProductionProfile(activeProfiles);
 
         if ("LOCAL_PRIVATE".equals(normalizedProvider)) {
             if (isProd) {
@@ -126,8 +130,8 @@ public class DocumentVaultService {
             }
             this.storage = new LocalPrivateDocumentStorageProvider(Path.of(storageDir));
         } else if ("S3".equals(normalizedProvider) || "S3_COMPATIBLE".equals(normalizedProvider)) {
-            throw new IllegalStateException(
-                    "VAULT_STORAGE_PROVIDER=" + normalizedProvider + " is not yet wired with an AWS SDK v2 S3Client and production credentials. Refusing to start.");
+            this.storage = new S3CompatibleDocumentStorageProvider(
+                    s3Bucket, s3Region, s3KmsKeyId, s3Endpoint, s3PathStyleAccess, s3TimeoutMs, isProd);
         } else {
             throw new IllegalStateException(
                     "Unsupported VAULT_STORAGE_PROVIDER '" + storageProvider + "'. Allowed values: LOCAL_PRIVATE (dev/QA only), S3, S3_COMPATIBLE.");
@@ -147,6 +151,33 @@ public class DocumentVaultService {
         } else {
             this.scanner = new MalwareScannerProvider.FailClosedScanner("Scanner not configured (mode=" + scannerMode + ").");
         }
+    }
+
+    /** Backwards-compatible constructor preserving existing 20-arg callers (without explicit S3 endpoint/path-style/timeout). */
+    public DocumentVaultService(
+            SamanvayDatabaseService db,
+            TrustedServiceCatalog catalog,
+            ObjectMapper mapper,
+            Environment env,
+            String storageProvider,
+            String storageDir,
+            String s3Bucket,
+            String s3Region,
+            String s3KmsKeyId,
+            long maxFileSizeBytes,
+            int maxDocsPerApplication,
+            int maxPdfPages,
+            int maxImageDimension,
+            long maxImagePixels,
+            int maxConcurrentUploads,
+            int retentionDays,
+            String scannerMode,
+            String clamavHost,
+            int clamavPort,
+            int clamavTimeoutMs) {
+        this(db, catalog, mapper, env, storageProvider, storageDir, s3Bucket, s3Region, "", s3KmsKeyId, false, 15_000L,
+                maxFileSizeBytes, maxDocsPerApplication, maxPdfPages, maxImageDimension, maxImagePixels,
+                maxConcurrentUploads, retentionDays, scannerMode, clamavHost, clamavPort, clamavTimeoutMs);
     }
 
     /** Backwards-compatible constructor preserving existing 19-arg callers (default maxConcurrentUploads=16). */
@@ -230,6 +261,17 @@ public class DocumentVaultService {
 
     public void setFailureHook(VaultFailureStage stage) {
         this.failureHook = stage != null ? stage : VaultFailureStage.NONE;
+    }
+
+    @PreDestroy
+    public void close() {
+        if (this.storage instanceof AutoCloseable closeable) {
+            try {
+                closeable.close();
+            } catch (Exception ignored) {
+                log.debug("Ignored error closing document storage provider on shutdown.");
+            }
+        }
     }
 
     // ==================== REQUIREMENTS ====================
