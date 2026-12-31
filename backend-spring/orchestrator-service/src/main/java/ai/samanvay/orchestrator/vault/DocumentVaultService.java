@@ -108,7 +108,8 @@ public class DocumentVaultService {
             @Value("${samanvay.vault.scanner-mode:FAIL_CLOSED}") String scannerMode,
             @Value("${samanvay.vault.clamav-host:127.0.0.1}") String clamavHost,
             @Value("${samanvay.vault.clamav-port:3310}") int clamavPort,
-            @Value("${samanvay.vault.clamav-timeout-ms:5000}") int clamavTimeoutMs) {
+            @Value("${samanvay.vault.clamav-connect-timeout-ms:3000}") int clamavConnectTimeoutMs,
+            @Value("${samanvay.vault.clamav-read-timeout-ms:${samanvay.vault.clamav-timeout-ms:5000}}") int clamavReadTimeoutMs) {
         this.db = db;
         this.catalog = catalog;
         this.mapper = mapper;
@@ -144,13 +145,44 @@ public class DocumentVaultService {
         }
 
         if ("CLAMAV".equalsIgnoreCase(scannerMode)) {
-            this.scanner = new MalwareScannerProvider.ClamAvScanner(clamavHost, clamavPort, clamavTimeoutMs);
+            this.scanner = new MalwareScannerProvider.ClamAvScanner(clamavHost, clamavPort, clamavConnectTimeoutMs, clamavReadTimeoutMs);
         } else if ("LOCAL_DEV_EICAR".equalsIgnoreCase(scannerMode)) {
             log.warn("SECURITY: Document Vault using LOCAL_DEV_EICAR scanner (local dev/QA only — NOT production AV).");
             this.scanner = new MalwareScannerProvider.LocalDevEicarScanner();
         } else {
             this.scanner = new MalwareScannerProvider.FailClosedScanner("Scanner not configured (mode=" + scannerMode + ").");
         }
+    }
+
+    /** Backwards-compatible constructor preserving existing 23-arg callers (single clamavTimeoutMs). */
+    public DocumentVaultService(
+            SamanvayDatabaseService db,
+            TrustedServiceCatalog catalog,
+            ObjectMapper mapper,
+            Environment env,
+            String storageProvider,
+            String storageDir,
+            String s3Bucket,
+            String s3Region,
+            String s3Endpoint,
+            String s3KmsKeyId,
+            boolean s3PathStyleAccess,
+            long s3TimeoutMs,
+            long maxFileSizeBytes,
+            int maxDocsPerApplication,
+            int maxPdfPages,
+            int maxImageDimension,
+            long maxImagePixels,
+            int maxConcurrentUploads,
+            int retentionDays,
+            String scannerMode,
+            String clamavHost,
+            int clamavPort,
+            int clamavTimeoutMs) {
+        this(db, catalog, mapper, env, storageProvider, storageDir, s3Bucket, s3Region, s3Endpoint, s3KmsKeyId,
+                s3PathStyleAccess, s3TimeoutMs, maxFileSizeBytes, maxDocsPerApplication, maxPdfPages, maxImageDimension,
+                maxImagePixels, maxConcurrentUploads, retentionDays, scannerMode, clamavHost, clamavPort,
+                clamavTimeoutMs, clamavTimeoutMs);
     }
 
     /** Backwards-compatible constructor preserving existing 20-arg callers (without explicit S3 endpoint/path-style/timeout). */
@@ -226,6 +258,10 @@ public class DocumentVaultService {
         this.retentionDays = retentionDays;
         this.uploadPermits = new Semaphore(16, true);
         this.validator = new FileContentValidator(maxFileSizeBytes, 50, 8192);
+    }
+
+    public boolean isScannerReady() {
+        return scanner.isReady();
     }
 
     public DocumentStorageProvider getStorage() {

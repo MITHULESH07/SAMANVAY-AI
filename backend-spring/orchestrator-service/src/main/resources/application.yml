@@ -30,6 +30,8 @@ samanvay:
     scanner-mode: ${VAULT_SCANNER_MODE:FAIL_CLOSED}
     clamav-host: ${VAULT_CLAMAV_HOST:127.0.0.1}
     clamav-port: ${VAULT_CLAMAV_PORT:3310}
+    clamav-connect-timeout-ms: ${VAULT_CLAMAV_CONNECT_TIMEOUT_MS:3000}
+    clamav-read-timeout-ms: ${VAULT_CLAMAV_READ_TIMEOUT_MS:${VAULT_CLAMAV_TIMEOUT_MS:5000}}
     clamav-timeout-ms: ${VAULT_CLAMAV_TIMEOUT_MS:5000}
   gov-connector-url: ${GOV_CONNECTOR_URL:http://127.0.0.1:8082}
   rag-service-url: ${RAG_SERVICE_URL:http://127.0.0.1:8084}

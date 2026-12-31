@@ -17,5 +17,30 @@ services:
       timeout: 5s
       retries: 5
 
+  # PR-2.2 (PRA-012): Private ClamAV malware-scanning daemon (internal network only — NO host port published!)
+  clamav:
+    image: clamav/clamav:1.4.2
+    container_name: samanvay-clamav
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_FRESHCLAM: "false"
+      CLAMAV_NO_CLAMD: "false"
+    networks:
+      - samanvay_internal
+    volumes:
+      - samanvay_clamav_db:/var/lib/clamav
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+networks:
+  samanvay_internal:
+    driver: bridge
+
 volumes:
   samanvay_pgdata:
+  samanvay_clamav_db:
