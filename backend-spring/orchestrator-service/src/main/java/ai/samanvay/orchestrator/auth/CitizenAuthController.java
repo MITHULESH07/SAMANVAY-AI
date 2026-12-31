@@ -8,7 +8,9 @@ import ai.samanvay.orchestrator.data.SamanvayDatabaseService.UserAccountRecord;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
@@ -35,24 +37,34 @@ public class CitizenAuthController {
     private final long lockoutMinutes;
     private final Set<String> allowedOrigins;
 
+    @Autowired
     public CitizenAuthController(
             SamanvayDatabaseService db,
             CitizenJwtService jwtService,
             LoginRateLimiter rateLimiter,
             @Value("${samanvay.auth.max-failed-attempts:${AUTH_MAX_FAILED_ATTEMPTS:5}}") int maxFailedAttempts,
             @Value("${samanvay.auth.lockout-minutes:${AUTH_LOCKOUT_MINUTES:15}}") long lockoutMinutes,
-            @Value("${samanvay.auth.cors-allowed-origins:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001}") String corsAllowedOrigins) {
+            @Value("${samanvay.auth.cors-allowed-origins:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001}") String corsAllowedOrigins,
+            Environment env) {
         this.db = db;
         this.jwtService = jwtService;
         this.rateLimiter = rateLimiter;
         this.maxFailedAttempts = Math.max(3, maxFailedAttempts);
         this.lockoutMinutes = Math.max(1, lockoutMinutes);
-        Set<String> origins = new HashSet<>();
-        for (String o : corsAllowedOrigins.split(",")) {
-            String trimmed = o.trim();
-            if (!trimmed.isEmpty()) origins.add(trimmed.replaceAll("/+$", ""));
-        }
-        this.allowedOrigins = Collections.unmodifiableSet(origins);
+        String[] profiles = env != null ? env.getActiveProfiles() : new String[0];
+        this.allowedOrigins = Collections.unmodifiableSet(new LinkedHashSet<>(
+                TransportSecurityValidation.validateAndNormalizeCorsOrigins(
+                        corsAllowedOrigins, profiles, "orchestrator-service")));
+    }
+
+    public CitizenAuthController(
+            SamanvayDatabaseService db,
+            CitizenJwtService jwtService,
+            LoginRateLimiter rateLimiter,
+            int maxFailedAttempts,
+            long lockoutMinutes,
+            String corsAllowedOrigins) {
+        this(db, jwtService, rateLimiter, maxFailedAttempts, lockoutMinutes, corsAllowedOrigins, null);
     }
 
     @PostMapping("/register")

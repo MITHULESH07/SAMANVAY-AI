@@ -4,6 +4,7 @@ import ai.samanvay.common.security.AuthPrincipal;
 import ai.samanvay.common.security.JwtTokenUtil;
 import ai.samanvay.common.security.SecretValidation;
 import ai.samanvay.common.security.SecurityConstants;
+import ai.samanvay.common.security.TransportSecurityValidation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,10 +62,16 @@ public class SecurityHeadersAndAuthFilter implements GlobalFilter, Ordered {
             @Value("${samanvay.jwt.secret:${JWT_SECRET:}}") String jwtSecret,
             @Value("${samanvay.jwt.issuer:${JWT_ISSUER:samanvay-ai}}") String jwtIssuer,
             @Value("${samanvay.jwt.access-ttl-seconds:${JWT_ACCESS_TTL_SECONDS:900}}") long accessTtlSeconds,
+            @Value("${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001}") String corsAllowedOrigins,
             Environment env) {
         String[] profiles = env != null ? env.getActiveProfiles() : new String[0];
         String resolved = SecretValidation.resolveJwtSecret(jwtSecret, profiles, "api-gateway", log::warn);
+        TransportSecurityValidation.validateAndNormalizeCorsOrigins(corsAllowedOrigins, profiles, "api-gateway");
         this.jwtTokenUtil = new JwtTokenUtil(resolved, jwtIssuer, accessTtlSeconds);
+    }
+
+    public SecurityHeadersAndAuthFilter(String jwtSecret, String jwtIssuer, long accessTtlSeconds, Environment env) {
+        this(jwtSecret, jwtIssuer, accessTtlSeconds, "https://app.samanvay.invalid", env);
     }
 
     public SecurityHeadersAndAuthFilter(String jwtSecret, String jwtIssuer, long accessTtlSeconds) {

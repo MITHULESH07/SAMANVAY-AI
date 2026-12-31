@@ -78,4 +78,18 @@ class SecurityHeadersAndAuthFilterTest {
                 () -> new SecurityHeadersAndAuthFilter("short-weak", ISSUER, TTL_SECONDS, prodEnv));
         assertDoesNotThrow(() -> new SecurityHeadersAndAuthFilter(SECRET, ISSUER, TTL_SECONDS, prodEnv));
     }
+
+    @Test
+    void prodProfileRejectsInsecureCorsOriginsAtStartup() {
+        org.springframework.mock.env.MockEnvironment prodEnv = new org.springframework.mock.env.MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+        assertThrows(IllegalStateException.class,
+                () -> new SecurityHeadersAndAuthFilter(SECRET, ISSUER, TTL_SECONDS, "http://localhost:5173", prodEnv));
+        assertThrows(IllegalStateException.class,
+                () -> new SecurityHeadersAndAuthFilter(SECRET, ISSUER, TTL_SECONDS, "*", prodEnv));
+        assertThrows(IllegalStateException.class,
+                () -> new SecurityHeadersAndAuthFilter(SECRET, ISSUER, TTL_SECONDS, "http://app.samanvay.in", prodEnv));
+        assertDoesNotThrow(
+                () -> new SecurityHeadersAndAuthFilter(SECRET, ISSUER, TTL_SECONDS, "https://app.samanvay.in", prodEnv));
+    }
 }

@@ -37,7 +37,8 @@ public class CitizenJwtService {
         String resolved = SecretValidation.resolveJwtSecret(secret, profiles, "orchestrator-service", log::warn);
         this.jwtTokenUtil = new JwtTokenUtil(resolved, issuer, accessTtlSeconds, objectMapper);
         this.refreshTtlSeconds = refreshTtlSeconds > 0 ? refreshTtlSeconds : SecurityConstants.DEFAULT_REFRESH_TOKEN_TTL_SECONDS;
-        this.cookieSecure = cookieSecure;
+        this.cookieSecure = TransportSecurityValidation.validateCookieSecure(
+                cookieSecure, profiles, "orchestrator-service");
     }
 
     public CitizenJwtService(String secret, String issuer, long accessTtlSeconds,

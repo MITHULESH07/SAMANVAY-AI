@@ -1,9 +1,12 @@
 package ai.samanvay.admin.auth;
 
+import ai.samanvay.common.security.TransportSecurityValidation;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -24,13 +27,21 @@ import java.util.List;
 public class AdminSecurityConfig {
 
     private final AdminAuthFilter authFilter;
-    private final String corsAllowedOrigins;
+    private final List<String> allowedOrigins;
 
+    @Autowired
     public AdminSecurityConfig(
             AdminAuthFilter authFilter,
-            @Value("${samanvay.auth.cors-allowed-origins:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001}") String corsAllowedOrigins) {
+            @Value("${samanvay.auth.cors-allowed-origins:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001}") String corsAllowedOrigins,
+            Environment env) {
         this.authFilter = authFilter;
-        this.corsAllowedOrigins = corsAllowedOrigins;
+        String[] profiles = env != null ? env.getActiveProfiles() : new String[0];
+        this.allowedOrigins = TransportSecurityValidation.validateAndNormalizeCorsOrigins(
+                corsAllowedOrigins, profiles, "admin-service");
+    }
+
+    public AdminSecurityConfig(AdminAuthFilter authFilter, String corsAllowedOrigins) {
+        this(authFilter, corsAllowedOrigins, null);
     }
 
     @Bean
@@ -73,9 +84,7 @@ public class AdminSecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration cfg = new CorsConfiguration();
-        List<String> origins = Arrays.stream(corsAllowedOrigins.split(","))
-                .map(String::trim).filter(s -> !s.isEmpty()).toList();
-        cfg.setAllowedOrigins(origins);
+        cfg.setAllowedOrigins(allowedOrigins);
         cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         cfg.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Requested-With", "Accept"));
         cfg.setAllowCredentials(true);
