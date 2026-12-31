@@ -299,9 +299,9 @@ class Phase75ScopedSsePostgresIntegrationTests {
         }
         assertTrue(pool.getCompletedTaskCount() >= targetCompleted, "Blocker tasks did not complete after release");
 
-        // 5. Subsequent dispatchPollTick() must accept and run the session cleanly
-        bounded.dispatchPollTick();
+        // 5. Capture completion count BEFORE dispatch so a fast retry cannot race past the target
         long afterRetryTarget = pool.getCompletedTaskCount() + 1L;
+        bounded.dispatchPollTick();
         deadline = System.currentTimeMillis() + 5000L;
         while (pool.getCompletedTaskCount() < afterRetryTarget && System.currentTimeMillis() < deadline) {
             Thread.onSpinWait();
