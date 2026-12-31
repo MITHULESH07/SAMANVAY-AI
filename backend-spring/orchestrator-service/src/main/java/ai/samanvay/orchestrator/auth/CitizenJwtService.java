@@ -4,7 +4,9 @@ import ai.samanvay.common.security.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -22,20 +24,25 @@ public class CitizenJwtService {
     private final long refreshTtlSeconds;
     private final boolean cookieSecure;
 
+    @Autowired
     public CitizenJwtService(
             @Value("${samanvay.jwt.secret:${JWT_SECRET:}}") String secret,
             @Value("${samanvay.jwt.issuer:${JWT_ISSUER:samanvay-ai}}") String issuer,
             @Value("${samanvay.jwt.access-ttl-seconds:${JWT_ACCESS_TTL_SECONDS:900}}") long accessTtlSeconds,
             @Value("${samanvay.jwt.refresh-ttl-seconds:${JWT_REFRESH_TTL_SECONDS:604800}}") long refreshTtlSeconds,
             @Value("${samanvay.jwt.cookie-secure:${COOKIE_SECURE:false}}") boolean cookieSecure,
-            ObjectMapper objectMapper) {
-        if (secret == null || secret.isBlank()) {
-            log.warn("JWT_SECRET is not set on orchestrator-service; generating ephemeral dev key. Set JWT_SECRET in env for production and multi-service parity.");
-            secret = "ephemeral-dev-only-" + UUID.randomUUID() + "-" + UUID.randomUUID();
-        }
-        this.jwtTokenUtil = new JwtTokenUtil(secret, issuer, accessTtlSeconds, objectMapper);
+            ObjectMapper objectMapper,
+            Environment env) {
+        String[] profiles = env != null ? env.getActiveProfiles() : new String[0];
+        String resolved = SecretValidation.resolveJwtSecret(secret, profiles, "orchestrator-service", log::warn);
+        this.jwtTokenUtil = new JwtTokenUtil(resolved, issuer, accessTtlSeconds, objectMapper);
         this.refreshTtlSeconds = refreshTtlSeconds > 0 ? refreshTtlSeconds : SecurityConstants.DEFAULT_REFRESH_TOKEN_TTL_SECONDS;
         this.cookieSecure = cookieSecure;
+    }
+
+    public CitizenJwtService(String secret, String issuer, long accessTtlSeconds,
+                             long refreshTtlSeconds, boolean cookieSecure, ObjectMapper objectMapper) {
+        this(secret, issuer, accessTtlSeconds, refreshTtlSeconds, cookieSecure, objectMapper, null);
     }
 
     public String generateAccessToken(String userId, String email, String fullName, Collection<String> roles) {

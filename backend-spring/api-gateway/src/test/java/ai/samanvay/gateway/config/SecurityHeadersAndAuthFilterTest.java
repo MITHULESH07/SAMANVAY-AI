@@ -67,4 +67,15 @@ class SecurityHeadersAndAuthFilterTest {
 
         assertTrue(chainCalled.get(), "Gateway must allow SSE request with valid Bearer JWT");
     }
+
+    @Test
+    void prodProfileRejectsMissingOrWeakJwtSecretAtStartup() {
+        org.springframework.mock.env.MockEnvironment prodEnv = new org.springframework.mock.env.MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+        assertThrows(IllegalStateException.class,
+                () -> new SecurityHeadersAndAuthFilter("", ISSUER, TTL_SECONDS, prodEnv));
+        assertThrows(IllegalStateException.class,
+                () -> new SecurityHeadersAndAuthFilter("short-weak", ISSUER, TTL_SECONDS, prodEnv));
+        assertDoesNotThrow(() -> new SecurityHeadersAndAuthFilter(SECRET, ISSUER, TTL_SECONDS, prodEnv));
+    }
 }

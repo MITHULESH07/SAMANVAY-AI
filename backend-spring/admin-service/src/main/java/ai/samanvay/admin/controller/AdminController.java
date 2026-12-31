@@ -1,7 +1,11 @@
 package ai.samanvay.admin.controller;
 
 import ai.samanvay.common.util.IdGenerator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,6 +18,8 @@ import java.util.*;
 
 @RestController
 public class AdminController {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminController.class);
 
     private static final List<Map<String, Object>> AGENT_CATALOG = List.of(
             Map.of("key", "identity", "name", "Identity Agent", "responsibilities", "Verifies citizen identity before any government transaction.", "tools", List.of("verify_identity")),
@@ -76,23 +82,31 @@ public class AdminController {
     @Value("${samanvay.chroma-python-url:http://127.0.0.1:8002}")
     private String chromaPythonUrl;
 
+    @Autowired
     public AdminController(
             @Value("${samanvay.orchestrator-url:http://127.0.0.1:8081}") String orchUrl,
             @Value("${samanvay.gov-connector-url:http://127.0.0.1:8082}") String govUrl,
             @Value("${samanvay.rag-service-url:http://127.0.0.1:8084}") String ragUrl,
-            @Value("${samanvay.internal.token:${INTERNAL_SERVICE_TOKEN:}}") String internalToken) {
+            @Value("${samanvay.internal.token:${INTERNAL_SERVICE_TOKEN:}}") String internalToken,
+            Environment env) {
+        String[] profiles = env != null ? env.getActiveProfiles() : new String[0];
+        String resolvedInternal = ai.samanvay.common.security.SecretValidation.resolveInternalServiceToken(
+                internalToken, profiles, "admin-service", log::warn);
         RestClient.Builder orchBuilder = RestClient.builder().baseUrl(orchUrl);
         RestClient.Builder govBuilder = RestClient.builder().baseUrl(govUrl);
         RestClient.Builder ragBuilder = RestClient.builder().baseUrl(ragUrl);
-        if (internalToken != null && !internalToken.isBlank()) {
-            String tok = internalToken.trim();
-            orchBuilder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, tok);
-            govBuilder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, tok);
-            ragBuilder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, tok);
+        if (!resolvedInternal.isBlank()) {
+            orchBuilder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, resolvedInternal);
+            govBuilder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, resolvedInternal);
+            ragBuilder.defaultHeader(ai.samanvay.common.security.SecurityConstants.INTERNAL_TOKEN_HEADER, resolvedInternal);
         }
         this.orchestratorClient = orchBuilder.build();
         this.govClient = govBuilder.build();
         this.ragClient = ragBuilder.build();
+    }
+
+    public AdminController(String orchUrl, String govUrl, String ragUrl, String internalToken) {
+        this(orchUrl, govUrl, ragUrl, internalToken, null);
     }
 
     @GetMapping("/actuator/health")

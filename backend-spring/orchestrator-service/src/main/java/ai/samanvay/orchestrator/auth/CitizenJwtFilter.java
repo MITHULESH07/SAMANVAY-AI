@@ -1,6 +1,7 @@
 package ai.samanvay.orchestrator.auth;
 
 import ai.samanvay.common.security.AuthPrincipal;
+import ai.samanvay.common.security.SecretValidation;
 import ai.samanvay.common.security.SecurityConstants;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -8,7 +9,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -32,14 +35,19 @@ public class CitizenJwtFilter extends OncePerRequestFilter {
     private final CitizenJwtService jwtService;
     private final String internalServiceToken;
 
+    @Autowired
     public CitizenJwtFilter(
             CitizenJwtService jwtService,
-            @Value("${samanvay.internal.token:${INTERNAL_SERVICE_TOKEN:}}") String internalServiceToken) {
+            @Value("${samanvay.internal.token:${INTERNAL_SERVICE_TOKEN:}}") String internalServiceToken,
+            Environment env) {
         this.jwtService = jwtService;
-        this.internalServiceToken = internalServiceToken != null ? internalServiceToken.trim() : "";
-        if (this.internalServiceToken.isBlank()) {
-            log.warn("INTERNAL_SERVICE_TOKEN is not set on orchestrator-service; /internal/** endpoints will reject external calls unless matching token is provided.");
-        }
+        String[] profiles = env != null ? env.getActiveProfiles() : new String[0];
+        this.internalServiceToken = SecretValidation.resolveInternalServiceToken(
+                internalServiceToken, profiles, "orchestrator-service", log::warn);
+    }
+
+    public CitizenJwtFilter(CitizenJwtService jwtService, String internalServiceToken) {
+        this(jwtService, internalServiceToken, null);
     }
 
     @Override

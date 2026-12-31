@@ -2,10 +2,13 @@ package ai.samanvay.gateway.config;
 
 import ai.samanvay.common.security.AuthPrincipal;
 import ai.samanvay.common.security.JwtTokenUtil;
+import ai.samanvay.common.security.SecretValidation;
 import ai.samanvay.common.security.SecurityConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -53,15 +56,19 @@ public class SecurityHeadersAndAuthFilter implements GlobalFilter, Ordered {
 
     private final JwtTokenUtil jwtTokenUtil;
 
+    @Autowired
     public SecurityHeadersAndAuthFilter(
             @Value("${samanvay.jwt.secret:${JWT_SECRET:}}") String jwtSecret,
             @Value("${samanvay.jwt.issuer:${JWT_ISSUER:samanvay-ai}}") String jwtIssuer,
-            @Value("${samanvay.jwt.access-ttl-seconds:${JWT_ACCESS_TTL_SECONDS:900}}") long accessTtlSeconds) {
-        if (jwtSecret == null || jwtSecret.isBlank()) {
-            log.warn("JWT_SECRET is not set on api-gateway; generating ephemeral key. Set JWT_SECRET in env so all services share the same signing key.");
-            jwtSecret = "ephemeral-dev-only-" + java.util.UUID.randomUUID() + "-" + java.util.UUID.randomUUID();
-        }
-        this.jwtTokenUtil = new JwtTokenUtil(jwtSecret, jwtIssuer, accessTtlSeconds);
+            @Value("${samanvay.jwt.access-ttl-seconds:${JWT_ACCESS_TTL_SECONDS:900}}") long accessTtlSeconds,
+            Environment env) {
+        String[] profiles = env != null ? env.getActiveProfiles() : new String[0];
+        String resolved = SecretValidation.resolveJwtSecret(jwtSecret, profiles, "api-gateway", log::warn);
+        this.jwtTokenUtil = new JwtTokenUtil(resolved, jwtIssuer, accessTtlSeconds);
+    }
+
+    public SecurityHeadersAndAuthFilter(String jwtSecret, String jwtIssuer, long accessTtlSeconds) {
+        this(jwtSecret, jwtIssuer, accessTtlSeconds, null);
     }
 
     @Override

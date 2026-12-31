@@ -2,6 +2,7 @@ package ai.samanvay.rag.security;
 
 import ai.samanvay.common.security.AuthPrincipal;
 import ai.samanvay.common.security.JwtTokenUtil;
+import ai.samanvay.common.security.SecretValidation;
 import ai.samanvay.common.security.SecurityConstants;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -9,7 +10,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -23,17 +26,22 @@ public class RagSecurityFilter extends OncePerRequestFilter {
     private final JwtTokenUtil jwtTokenUtil;
     private final String internalToken;
 
+    @Autowired
     public RagSecurityFilter(
             @Value("${samanvay.jwt.secret:${JWT_SECRET:}}") String jwtSecret,
             @Value("${samanvay.jwt.issuer:${JWT_ISSUER:samanvay-ai}}") String jwtIssuer,
             @Value("${samanvay.jwt.access-ttl-seconds:${JWT_ACCESS_TTL_SECONDS:900}}") long ttl,
-            @Value("${samanvay.internal.token:${INTERNAL_SERVICE_TOKEN:}}") String internalToken) {
-        if (jwtSecret == null || jwtSecret.isBlank()) {
-            log.warn("JWT_SECRET not set on rag-service; generating ephemeral dev key.");
-            jwtSecret = "ephemeral-dev-only-" + UUID.randomUUID() + "-" + UUID.randomUUID();
-        }
-        this.jwtTokenUtil = new JwtTokenUtil(jwtSecret, jwtIssuer, ttl);
-        this.internalToken = internalToken != null ? internalToken.trim() : "";
+            @Value("${samanvay.internal.token:${INTERNAL_SERVICE_TOKEN:}}") String internalToken,
+            Environment env) {
+        String[] profiles = env != null ? env.getActiveProfiles() : new String[0];
+        String resolvedJwt = SecretValidation.resolveJwtSecret(jwtSecret, profiles, "rag-service", log::warn);
+        this.jwtTokenUtil = new JwtTokenUtil(resolvedJwt, jwtIssuer, ttl);
+        this.internalToken = SecretValidation.resolveInternalServiceToken(
+                internalToken, profiles, "rag-service", log::warn);
+    }
+
+    public RagSecurityFilter(String jwtSecret, String jwtIssuer, long ttl, String internalToken) {
+        this(jwtSecret, jwtIssuer, ttl, internalToken, null);
     }
 
     @Override
