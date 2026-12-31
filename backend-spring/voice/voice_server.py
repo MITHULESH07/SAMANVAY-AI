@@ -146,5 +146,6 @@ def text_to_speech(req: TtsRequest):
 if __name__ == "__main__":
     import uvicorn
 
+    host = os.getenv("VOICE_HOST", "127.0.0.1")
     port = int(os.getenv("VOICE_PORT", "8001"))
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    uvicorn.run(app, host=host, port=port)
