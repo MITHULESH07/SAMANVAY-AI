@@ -9,5 +9,10 @@ __pycache__
 .env
 .env.*
 graphify-out
+docs
+.agents
 frontend/dist
+**/target
+backend-spring/data
+logs
 *.log
