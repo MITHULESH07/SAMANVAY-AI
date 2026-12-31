@@ -6,9 +6,14 @@ import ai.samanvay.common.security.Role;
 import ai.samanvay.common.util.IdGenerator;
 import ai.samanvay.orchestrator.auth.CitizenJwtService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.HikariPoolMXBean;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -52,6 +57,14 @@ public class SamanvayDatabaseService {
             Instant createdAt
     ) {}
 
+    public record PoolStats(
+            int activeConnections,
+            int idleConnections,
+            int totalConnections,
+            int threadsAwaitingConnection,
+            int maxPoolSize
+    ) {}
+
     private final String jdbcUrl;
     private final String username;
     private final String password;
@@ -63,6 +76,19 @@ public class SamanvayDatabaseService {
     private final CitizenJwtService jwtService;
     private final ObjectMapper objectMapper;
 
+    private final int maxPoolSize;
+    private final int minIdle;
+    private final long connectionTimeoutMs;
+    private final long validationTimeoutMs;
+    private final long idleTimeoutMs;
+    private final long maxLifetimeMs;
+    private final long leakDetectionThresholdMs;
+
+    private volatile HikariDataSource dataSource;
+    private volatile boolean closed = false;
+    private final Object poolLock = new Object();
+
+    @Autowired
     public SamanvayDatabaseService(
             @Value("${samanvay.db.url:jdbc:postgresql://localhost:5432/samanvay}") String jdbcUrl,
             @Value("${samanvay.db.username:postgres}") String username,
@@ -73,7 +99,14 @@ public class SamanvayDatabaseService {
             @Value("${samanvay.seed.operator-email:${OPERATOR_EMAIL:}}") String operatorEmail,
             @Value("${samanvay.seed.operator-password:${OPERATOR_PASSWORD:}}") String operatorPassword,
             CitizenJwtService jwtService,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            @Value("${samanvay.db.pool.maximum-pool-size:20}") int maxPoolSize,
+            @Value("${samanvay.db.pool.minimum-idle:4}") int minIdle,
+            @Value("${samanvay.db.pool.connection-timeout-ms:10000}") long connectionTimeoutMs,
+            @Value("${samanvay.db.pool.validation-timeout-ms:5000}") long validationTimeoutMs,
+            @Value("${samanvay.db.pool.idle-timeout-ms:300000}") long idleTimeoutMs,
+            @Value("${samanvay.db.pool.max-lifetime-ms:1800000}") long maxLifetimeMs,
+            @Value("${samanvay.db.pool.leak-detection-threshold-ms:30000}") long leakDetectionThresholdMs) {
         this.jdbcUrl = jdbcUrl;
         this.username = username;
         this.password = password;
@@ -84,6 +117,30 @@ public class SamanvayDatabaseService {
         this.operatorPassword = operatorPassword != null ? operatorPassword : "";
         this.jwtService = jwtService;
         this.objectMapper = objectMapper;
+        this.maxPoolSize = Math.max(1, maxPoolSize);
+        this.minIdle = Math.max(0, Math.min(this.maxPoolSize, minIdle));
+        this.connectionTimeoutMs = Math.max(250L, connectionTimeoutMs);
+        this.validationTimeoutMs = Math.max(250L, Math.min(this.connectionTimeoutMs, validationTimeoutMs));
+        this.idleTimeoutMs = Math.max(10_000L, idleTimeoutMs);
+        this.maxLifetimeMs = Math.max(30_000L, maxLifetimeMs);
+        this.leakDetectionThresholdMs = Math.max(0L, leakDetectionThresholdMs);
+    }
+
+    /** Backwards-compatible constructor preserving existing 10-arg callers/tests with bounded defaults. */
+    public SamanvayDatabaseService(
+            String jdbcUrl,
+            String username,
+            String password,
+            String demoCitizenPassword,
+            String adminEmail,
+            String adminPassword,
+            String operatorEmail,
+            String operatorPassword,
+            CitizenJwtService jwtService,
+            ObjectMapper objectMapper) {
+        this(jdbcUrl, username, password, demoCitizenPassword, adminEmail, adminPassword,
+                operatorEmail, operatorPassword, jwtService, objectMapper,
+                10, 1, 10_000L, 5_000L, 300_000L, 1_800_000L, 30_000L);
     }
 
     @PostConstruct
@@ -284,8 +341,84 @@ public class SamanvayDatabaseService {
         }
     }
 
+    private HikariDataSource ensureDataSource() throws SQLException {
+        if (this.closed) {
+            throw new SQLException("Database connection pool has been shut down.");
+        }
+        HikariDataSource ds = this.dataSource;
+        if (ds != null && !ds.isClosed()) {
+            return ds;
+        }
+        synchronized (poolLock) {
+            if (this.closed) {
+                throw new SQLException("Database connection pool has been shut down.");
+            }
+            ds = this.dataSource;
+            if (ds != null && !ds.isClosed()) {
+                return ds;
+            }
+            HikariConfig config = new HikariConfig();
+            config.setPoolName("samanvay-orchestrator-pool");
+            config.setJdbcUrl(jdbcUrl);
+            config.setUsername(username);
+            config.setPassword(password);
+            config.setDriverClassName("org.postgresql.Driver");
+            config.setMaximumPoolSize(maxPoolSize);
+            config.setMinimumIdle(minIdle);
+            config.setConnectionTimeout(connectionTimeoutMs);
+            config.setValidationTimeout(validationTimeoutMs);
+            config.setIdleTimeout(idleTimeoutMs);
+            config.setMaxLifetime(maxLifetimeMs);
+            if (leakDetectionThresholdMs > 0) {
+                config.setLeakDetectionThreshold(leakDetectionThresholdMs);
+            }
+            config.setRegisterMbeans(false);
+            config.setAutoCommit(true);
+            HikariDataSource created = new HikariDataSource(config);
+            this.dataSource = created;
+            log.info("Initialized HikariCP pool '{}' (maxPoolSize={}, minIdle={}, connTimeoutMs={}, validationTimeoutMs={}, idleTimeoutMs={}, maxLifetimeMs={})",
+                    created.getPoolName(), maxPoolSize, minIdle, connectionTimeoutMs, validationTimeoutMs, idleTimeoutMs, maxLifetimeMs);
+            return created;
+        }
+    }
+
+    public PoolStats getPoolStats() {
+        HikariDataSource ds = this.dataSource;
+        if (ds == null || ds.isClosed()) {
+            return new PoolStats(0, 0, 0, 0, maxPoolSize);
+        }
+        HikariPoolMXBean mx = ds.getHikariPoolMXBean();
+        if (mx == null) {
+            return new PoolStats(0, 0, 0, 0, maxPoolSize);
+        }
+        return new PoolStats(
+                mx.getActiveConnections(),
+                mx.getIdleConnections(),
+                mx.getTotalConnections(),
+                mx.getThreadsAwaitingConnection(),
+                maxPoolSize
+        );
+    }
+
+    public boolean isPoolClosed() {
+        HikariDataSource ds = this.dataSource;
+        return ds == null || ds.isClosed();
+    }
+
+    @PreDestroy
+    public void close() {
+        synchronized (poolLock) {
+            this.closed = true;
+            HikariDataSource ds = this.dataSource;
+            if (ds != null && !ds.isClosed()) {
+                ds.close();
+                log.info("Closed HikariCP pool '{}'.", ds.getPoolName());
+            }
+        }
+    }
+
     private Connection getConnection() throws SQLException {
-        return DriverManager.getConnection(jdbcUrl, username, password);
+        return ensureDataSource().getConnection();
     }
 
     // ==================== USER ACCOUNTS & ROLES ====================

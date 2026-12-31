@@ -290,17 +290,23 @@ class Phase75ScopedSsePostgresIntegrationTests {
         assertFalse(inFlight.get(), "Rejected dispatch must reset session.inFlight() back to false");
         assertEquals(1, bounded.getActiveConnectionCount(), "Rejected dispatch must not drop active connection count");
 
-        // 4. Release capacity and wait deterministically for worker queue to drain
+        // 4. Release capacity and wait deterministically for both blocker tasks to finish
         releaseBlocker.countDown();
-        java.util.concurrent.CountDownLatch drained = new java.util.concurrent.CountDownLatch(1);
-        pool.execute(drained::countDown);
-        assertTrue(drained.await(5, java.util.concurrent.TimeUnit.SECONDS), "Worker queue did not drain after release");
+        long targetCompleted = 2L;
+        long deadline = System.currentTimeMillis() + 5000L;
+        while (pool.getCompletedTaskCount() < targetCompleted && System.currentTimeMillis() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertTrue(pool.getCompletedTaskCount() >= targetCompleted, "Blocker tasks did not complete after release");
 
         // 5. Subsequent dispatchPollTick() must accept and run the session cleanly
         bounded.dispatchPollTick();
-        java.util.concurrent.CountDownLatch retryDone = new java.util.concurrent.CountDownLatch(1);
-        pool.execute(retryDone::countDown);
-        assertTrue(retryDone.await(5, java.util.concurrent.TimeUnit.SECONDS), "Retried poll task did not complete");
+        long afterRetryTarget = pool.getCompletedTaskCount() + 1L;
+        deadline = System.currentTimeMillis() + 5000L;
+        while (pool.getCompletedTaskCount() < afterRetryTarget && System.currentTimeMillis() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertTrue(pool.getCompletedTaskCount() >= afterRetryTarget, "Retried poll task did not complete within timeout");
         assertFalse(inFlight.get(), "Completed retry must reset session.inFlight() back to false");
         assertEquals(1, bounded.getActiveConnectionCount());
 
